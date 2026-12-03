@@ -117,7 +117,7 @@ async function recallEntries(userId, queryText, opts = {}) {
   const { k = 5, excludeIds = [], maxChars = 900, minScore = RECALL_MIN_SCORE, from = null, to = null } = opts;
   if (!userId || !clean(queryText)) return [];
   // Over-fetch: the index is shared across users, and date filters drop more.
-  const hits = await embedding.querySimilar(queryText, k * ((from || to) ? 8 : 3), excludeIds);
+  const hits = await embedding.querySimilar(queryText, k * ((from || to) ? 8 : 3), excludeIds, undefined, userId);
   const byId = hydrate(userId, hits.map((h) => h.entryId));
   const chosen = hits
     .filter((h) => byId.has(h.entryId) && h.score >= minScore)

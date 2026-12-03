@@ -1100,7 +1100,7 @@ function trimSnippet(s) {
 }
 
 async function attachEcho(blocks, currentText, currentEntryId, userId) {
-  const hits = await querySimilar(currentText, 5, [Number(currentEntryId)]);
+  const hits = await querySimilar(currentText, 5, [Number(currentEntryId)], undefined, userId);
   console.log(`[reflect] echo candidates: ${hits.length} hits, top scores=${hits.slice(0,3).map(h => `${h.entryId}:${h.score.toFixed(3)}`).join(' ')} (floor=${ECHO_MIN_SIMILARITY})`);
   if (!hits || !hits.length) return;
   const top = hits[0];

@@ -58,11 +58,10 @@ const MODELS = {
 };
 const DEFAULT_MODEL = 'egemma2';
 
+// The pre-December-2026 folders, shared by every account on the machine.
+// Only read once now, by splitSharedIndex(), then renamed out of the way.
 const VECTRA_DIR = MODELS[DEFAULT_MODEL].entriesDir;
 const VECTRA_MEMORIES_DIR = MODELS[DEFAULT_MODEL].memoriesDir;
-for (const d of [VECTRA_DIR, VECTRA_MEMORIES_DIR]) {
-  if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
-}
 
 function currentModelId() {
   return DEFAULT_MODEL;
@@ -242,13 +241,117 @@ async function _remove(dir, label, id) {
   });
 }
 
+// ── Per-account folders ──────────────────────────────────────────────────────
+// Every account has its own index folders, so one person's search never ranks
+// (or even loads) another person's entries:
+//   DATA_DIR/vectra-<model>-users/<userId>/entries
+//   DATA_DIR/vectra-<model>-users/<userId>/memories
+// Writes find the owner from the row itself; reads use the explicit userId or
+// the signed-in user of the current request, and return nothing without one.
+
+function usersRoot(m) {
+  return path.join(DATA_DIR, `vectra-${m.id}-users`);
+}
+function validUser(userId) {
+  const u = Number(userId);
+  return Number.isInteger(u) && u > 0 ? u : null;
+}
+function resolveUser(userId) {
+  return validUser(userId ?? require('./settingsService').getCurrentUserId());
+}
+function userDir(m, userId, kind) {
+  return path.join(usersRoot(m), String(userId), kind);
+}
+function knownUsers(m) {
+  try {
+    return fs.readdirSync(usersRoot(m)).map(validUser).filter(Boolean);
+  } catch { return []; }
+}
+
+let _db = null;
+function database() {
+  return (_db ||= require('../database'));
+}
+const OWNER_SQL = {
+  entries: 'SELECT user_id FROM entries WHERE id = ?',
+  memories: 'SELECT user_id FROM memories WHERE id = ?',
+};
+function ownerOf(kind, id) {
+  return validUser(database().prepare(OWNER_SQL[kind]).get(id)?.user_id);
+}
+
+// One-time move from the shared folders into per-account ones. Only ids and
+// vectors live in the index, so items are copied, not re-embedded. A copy of
+// the database is saved first (preMigrationBackup); the old folders are
+// renamed, not deleted.
+const SPLIT_TAG = 'per-user-index';
+let _split = null;
+function splitSharedIndex() {
+  _split ||= (async () => {
+    const jobs = [];
+    for (const m of liveModels()) {
+      for (const [oldDir, kind, key] of [[m.entriesDir, 'entries', 'entryId'], [m.memoriesDir, 'memories', 'memoryId']]) {
+        if (fs.existsSync(path.join(oldDir, 'index.json'))) jobs.push({ m, oldDir, kind, key });
+      }
+    }
+    if (!jobs.length) return;
+    await require('./preMigrationBackup').ensure(SPLIT_TAG);
+    const { LocalIndex } = await import('vectra');
+    for (const { m, oldDir, kind, key } of jobs) {
+      const old = new LocalIndex(oldDir);
+      const byUser = new Map();
+      let orphans = 0;
+      for (const it of await old.listItems()) {
+        const owner = it.metadata?.[key] != null ? ownerOf(kind, it.metadata[key]) : null;
+        if (!owner) { orphans++; continue; }
+        if (!byUser.has(owner)) byUser.set(owner, []);
+        byUser.get(owner).push({ id: it.id, vector: it.vector, metadata: it.metadata });
+      }
+      for (const [owner, items] of byUser) {
+        await _upsertMany(userDir(m, owner, kind), `${m.id} ${kind} u${owner}`, items);
+      }
+      const moved = `${oldDir}.shared-before-split`;
+      fs.renameSync(oldDir, fs.existsSync(moved) ? `${moved}-${Date.now()}` : moved);
+      console.log(`[embedding] split the shared ${m.id} ${kind} index into ${byUser.size} account(s)` +
+        `${orphans ? ` (${orphans} item(s) of deleted rows dropped)` : ''}`);
+    }
+  })();
+  // Failed (e.g. the safety copy couldn't be written): leave the shared
+  // folders alone and try again next time.
+  _split.catch((err) => {
+    console.error('[embedding] index split failed, will retry:', err.message);
+    _split = null;
+  });
+  return _split;
+}
+
+async function userIndex(m, userId, kind) {
+  await splitSharedIndex();
+  return _getIndexAt(userDir(m, userId, kind), `${m.id} ${kind} u${userId}`);
+}
+
+// Group [{ id, ... }] rows by their owner.
+function groupByOwner(kind, items) {
+  const groups = new Map();
+  for (const it of items) {
+    const owner = ownerOf(kind, it.id);
+    if (!owner) continue;
+    if (!groups.has(owner)) groups.set(owner, []);
+    groups.get(owner).push(it);
+  }
+  return groups;
+}
+
 // ── Entries ──────────────────────────────────────────────────────────────────
 
 /** Index an entry into one specific model's index (used by the build job). */
 async function indexEntryInto(modelId, entryId, text) {
   const m = model(modelId);
+  const owner = ownerOf('entries', entryId);
+  if (!owner) return false;
   const vector = await embed(text, m.id, 'document');
-  return _upsert(m.entriesDir, `${m.id} entries`, `entry_${entryId}`, vector, { entryId });
+  await splitSharedIndex();
+  return _upsert(userDir(m, owner, 'entries'), `${m.id} entries u${owner}`, `entry_${entryId}`, vector, { entryId });
 }
 
 // Autosave fires every second or so while typing; re-embedding a long entry
@@ -291,14 +394,17 @@ async function indexEntry(entryId, text, opts = {}) {
 }
 
 /**
- * Retrieve the k most semantically similar entries to the given text, using
- * the active model. Scores are MiniLM-scale (see calibration note above).
+ * Retrieve the k most semantically similar entries to the given text, from
+ * this user's index only (userId, or the signed-in user of the request).
+ * Scores are MiniLM-scale (see calibration note above).
  * @returns {Promise<{entryId: number, score: number}[]>}
  */
-async function querySimilar(text, k = 5, excludeIds = [], modelId) {
+async function querySimilar(text, k = 5, excludeIds = [], modelId, userId) {
+  const u = resolveUser(userId);
+  if (!u) return [];
   try {
     const m = model(modelId);
-    const [vector, index] = await Promise.all([embed(text, m.id, 'query'), _getIndexAt(m.entriesDir, `${m.id} entries`)]);
+    const [vector, index] = await Promise.all([embed(text, m.id, 'query'), userIndex(m, u, 'entries')]);
     // vectra 0.12: queryItems(vector, bm25QueryText, topK). Passing the count
     // second (the old signature) left topK undefined = every item returned.
     const results = await index.queryItems(vector, '', k + excludeIds.length);
@@ -313,18 +419,20 @@ async function querySimilar(text, k = 5, excludeIds = [], modelId) {
 }
 
 /**
- * Stored vectors of the given entries in the active (or `modelId`) index —
- * for whole-journal work like grouping entries into themes, where re-embedding
+ * Stored vectors of the given entries in this user's index — for
+ * whole-journal work like grouping entries into themes, where re-embedding
  * every entry would take minutes. Entries not yet indexed are simply absent.
  * Vectors are 'document' mode; compare them with each other or with 'query'
  * vectors from embed().
  * @returns {Promise<Map<number, number[]>>}
  */
-async function entryVectors(entryIds, modelId) {
+async function entryVectors(entryIds, modelId, userId) {
   const out = new Map();
+  const u = resolveUser(userId);
+  if (!u) return out;
   try {
     const m = model(modelId);
-    const index = await _getIndexAt(m.entriesDir, `${m.id} entries`);
+    const index = await userIndex(m, u, 'entries');
     const want = new Set(entryIds.map(Number));
     for (const it of await index.listItems()) {
       const id = it.metadata?.entryId;
@@ -338,46 +446,50 @@ async function entryVectors(entryIds, modelId) {
 
 // ── Memories ─────────────────────────────────────────────────────────────────
 
-/** Get the active model's memory index (separate ID space from entries). */
-async function getMemoryIndex(modelId) {
+/** This user's memory index (separate ID space from entries). */
+async function getMemoryIndex(modelId, userId) {
+  const u = resolveUser(userId);
+  if (!u) throw new Error('no signed-in user for the memory index');
+  return userIndex(model(modelId), u, 'memories');
+}
+
+async function indexBatchInto(modelId, kind, prefix, key, items) {
   const m = model(modelId);
-  return _getIndexAt(m.memoriesDir, `${m.id} memory`);
+  let indexed = 0;
+  let failed = 0;
+  await splitSharedIndex();
+  for (const [owner, group] of groupByOwner(kind, items)) {
+    const ready = [];
+    for (const { id, text } of group) {
+      try { ready.push({ id: `${prefix}_${id}`, vector: await embed(text, m.id, 'document'), metadata: { [key]: id } }); }
+      catch { failed++; }
+    }
+    indexed += await _upsertMany(userDir(m, owner, kind), `${m.id} ${kind} u${owner}`, ready);
+  }
+  return { indexed, failed };
 }
 
 /**
  * Embed and index a batch of entries ([{ id, text }]) with a single index
- * write. Returns { indexed, failed } — an item whose embedding fails is
- * skipped, not the whole batch.
+ * write per account. Returns { indexed, failed } — an item whose embedding
+ * fails is skipped, not the whole batch.
  */
 async function indexEntriesInto(modelId, items) {
-  const m = model(modelId);
-  const ready = [];
-  let failed = 0;
-  for (const { id, text } of items) {
-    try { ready.push({ id: `entry_${id}`, vector: await embed(text, m.id, 'document'), metadata: { entryId: id } }); }
-    catch { failed++; }
-  }
-  await _upsertMany(m.entriesDir, `${m.id} entries`, ready);
-  return { indexed: ready.length, failed };
+  return indexBatchInto(modelId, 'entries', 'entry', 'entryId', items);
 }
 
 /** Same as indexEntriesInto, for memories. */
 async function indexMemoriesInto(modelId, items) {
-  const m = model(modelId);
-  const ready = [];
-  let failed = 0;
-  for (const { id, text } of items) {
-    try { ready.push({ id: `memory_${id}`, vector: await embed(text, m.id, 'document'), metadata: { memoryId: id } }); }
-    catch { failed++; }
-  }
-  await _upsertMany(m.memoriesDir, `${m.id} memory`, ready);
-  return { indexed: ready.length, failed };
+  return indexBatchInto(modelId, 'memories', 'memory', 'memoryId', items);
 }
 
 async function indexMemoryInto(modelId, memoryId, text) {
   const m = model(modelId);
+  const owner = ownerOf('memories', memoryId);
+  if (!owner) return false;
   const vector = await embed(text, m.id, 'document');
-  return _upsert(m.memoriesDir, `${m.id} memory`, `memory_${memoryId}`, vector, { memoryId });
+  await splitSharedIndex();
+  return _upsert(userDir(m, owner, 'memories'), `${m.id} memories u${owner}`, `memory_${memoryId}`, vector, { memoryId });
 }
 
 /** Add or update a memory in every live model's memory index. */
@@ -393,24 +505,31 @@ async function indexMemory(memoryId, text) {
   return ok;
 }
 
-/** Remove a memory from every live model's index. Best-effort. */
+/** Remove a memory from every live model's index. Best-effort. The row may
+ *  already be deleted, so without an owner every account's index is tried. */
 async function unindexMemory(memoryId) {
   let ok = false;
+  await splitSharedIndex().catch(() => {});
   for (const m of liveModels()) {
-    try { ok = (await _remove(m.memoriesDir, `${m.id} memory`, `memory_${memoryId}`)) || ok; } catch {}
+    const owner = ownerOf('memories', memoryId) || resolveUser();
+    for (const u of owner ? [owner] : knownUsers(m)) {
+      try { ok = (await _remove(userDir(m, u, 'memories'), `${m.id} memories u${u}`, `memory_${memoryId}`)) || ok; } catch {}
+    }
   }
   return ok;
 }
 
 /**
  * Retrieve the k most semantically similar memories to the given context,
- * using the active model. Scores are MiniLM-scale. Caller hydrates from SQL
- * and applies recency / hierarchy / resolved multipliers.
+ * from this user's index only. Scores are MiniLM-scale. Caller hydrates from
+ * SQL and applies recency / hierarchy / resolved multipliers.
  */
-async function queryMemoriesSimilar(contextText, k = 30, modelId) {
+async function queryMemoriesSimilar(contextText, k = 30, modelId, userId) {
+  const u = resolveUser(userId);
+  if (!u) return [];
   try {
     const m = model(modelId);
-    const [vector, index] = await Promise.all([embed(contextText, m.id, 'query'), getMemoryIndex(m.id)]);
+    const [vector, index] = await Promise.all([embed(contextText, m.id, 'query'), userIndex(m, u, 'memories')]);
     // topK is the THIRD argument in vectra 0.12 (see querySimilar). With it in
     // the second slot every memory came back — memory extraction then put all
     // 1,656 of a user's memories into its prompt (~335k chars), far past a
@@ -424,63 +543,73 @@ async function queryMemoriesSimilar(contextText, k = 30, modelId) {
 }
 
 // ── Introspection (Settings → Librarian, the index self-check) ───────────────
-async function indexedIds(dir, label, key) {
+async function indexedIds(m, userId, kind, key) {
+  const u = resolveUser(userId);
+  if (!u) return new Set();
   try {
+    await splitSharedIndex();
+    const dir = userDir(m, u, kind);
     if (!fs.existsSync(path.join(dir, 'index.json'))) return new Set();
-    const idx = await _getIndexAt(dir, label);
+    const idx = await _getIndexAt(dir, `${m.id} ${kind} u${u}`);
     return new Set((await idx.listItems()).map((it) => it.metadata?.[key]).filter((id) => id != null));
   } catch { return new Set(); }
 }
-/** Ids already in the active model's entry / memory index. */
-async function indexedEntryIds(modelId) {
-  const m = model(modelId);
-  return indexedIds(m.entriesDir, `${m.id} entries`, 'entryId');
+/** Ids already in this user's entry / memory index. */
+async function indexedEntryIds(modelId, userId) {
+  return indexedIds(model(modelId), userId, 'entries', 'entryId');
 }
-async function indexedMemoryIds(modelId) {
-  const m = model(modelId);
-  return indexedIds(m.memoriesDir, `${m.id} memory`, 'memoryId');
+async function indexedMemoryIds(modelId, userId) {
+  return indexedIds(model(modelId), userId, 'memories', 'memoryId');
 }
 
 /**
  * Remove index items whose entry / memory no longer exists (deleted entries,
- * wiped accounts). The index is shared by every account on the machine, so
- * cleanup is by existence, never by wiping folders. One file write per index.
+ * wiped accounts), across every account's folders. One file write per index.
+ * A folder whose account is gone is removed entirely.
  * @param {(id: number) => boolean} entryExists
  * @param {(id: number) => boolean} memoryExists
  */
 async function pruneIndex(entryExists, memoryExists, modelId) {
   const m = model(modelId);
+  await splitSharedIndex();
   let removed = 0;
-  for (const [dir, label, key, exists] of [
-    [m.entriesDir, `${m.id} entries`, 'entryId', entryExists],
-    [m.memoriesDir, `${m.id} memory`, 'memoryId', memoryExists],
-  ]) {
-    if (!fs.existsSync(path.join(dir, 'index.json'))) continue;
-    const index = await _getIndexAt(dir, label);
-    await _enqueueWrite(dir, async () => {
-      const gone = (await index.listItems()).filter((it) => it.metadata?.[key] != null && !exists(it.metadata[key]));
-      if (!gone.length) return;
-      await index.beginUpdate();
-      try {
-        for (const it of gone) await index.deleteItem(it.id);
-        await index.endUpdate();
-        removed += gone.length;
-      } catch (err) {
-        index.cancelUpdate();
-        throw err;
-      }
-    });
+  const userAlive = database().prepare('SELECT 1 FROM users WHERE id = ?');
+  for (const u of knownUsers(m)) {
+    if (!userAlive.get(u)) {
+      for (const kind of ['entries', 'memories']) invalidateIndexCache(userDir(m, u, kind));
+      fs.rmSync(path.join(usersRoot(m), String(u)), { recursive: true, force: true });
+      continue;
+    }
+    for (const [kind, key, exists] of [['entries', 'entryId', entryExists], ['memories', 'memoryId', memoryExists]]) {
+      const dir = userDir(m, u, kind);
+      if (!fs.existsSync(path.join(dir, 'index.json'))) continue;
+      const index = await _getIndexAt(dir, `${m.id} ${kind} u${u}`);
+      await _enqueueWrite(dir, async () => {
+        const gone = (await index.listItems()).filter((it) => it.metadata?.[key] != null && !exists(it.metadata[key]));
+        if (!gone.length) return;
+        await index.beginUpdate();
+        try {
+          for (const it of gone) await index.deleteItem(it.id);
+          await index.endUpdate();
+          removed += gone.length;
+        } catch (err) {
+          index.cancelUpdate();
+          throw err;
+        }
+      });
+    }
   }
   return removed;
 }
 
-async function status() {
+/** Index size for this user (Settings → Librarian). */
+async function status(userId) {
   const m = model();
   return {
     model: m.id,
     label: m.label,
-    entries: (await indexedEntryIds()).size,
-    memories: (await indexedMemoryIds()).size,
+    entries: (await indexedEntryIds(undefined, userId)).size,
+    memories: (await indexedMemoryIds(undefined, userId)).size,
   };
 }
 
@@ -497,5 +626,5 @@ module.exports = {
   embed, embedMany, similarity,
   indexEntry, indexEntryInto, indexEntriesInto, querySimilar, entryVectors,
   indexMemory, indexMemoryInto, indexMemoriesInto, unindexMemory, queryMemoriesSimilar, getMemoryIndex,
-  warmup, invalidateIndexCache, VECTRA_DIR, VECTRA_MEMORIES_DIR,
+  warmup, invalidateIndexCache, splitSharedIndex, VECTRA_DIR, VECTRA_MEMORIES_DIR,
 };

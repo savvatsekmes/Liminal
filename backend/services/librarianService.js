@@ -9,8 +9,8 @@
  * MB); after that it's only the odd item a crash or an offline start missed.
  *
  * rebuild() re-embeds everything of one user (Settings → Librarian, Context →
- * Re-index), e.g. after a model change. The index is shared by all accounts
- * on the machine, so neither path ever wipes it.
+ * Re-index), e.g. after a model change. Each account has its own index
+ * folders (see embeddingService); neither path ever wipes them.
  */
 
 const db = require('../database');
@@ -50,7 +50,7 @@ function sync(userId, { force = false } = {}) {
       await pruneDeleted().catch((err) => console.warn('[librarian] prune failed:', err.message));
       const [haveEntries, haveMemories] = force
         ? [new Set(), new Set()]
-        : await Promise.all([embedding.indexedEntryIds(), embedding.indexedMemoryIds()]);
+        : await Promise.all([embedding.indexedEntryIds(undefined, userId), embedding.indexedMemoryIds(undefined, userId)]);
       const entries = db.prepare("SELECT id, body_text FROM entries WHERE user_id = ? AND COALESCE(body_text, '') != '' ORDER BY COALESCE(date, created_at) DESC")
         .all(userId).filter((r) => !haveEntries.has(r.id));
       const memories = db.prepare('SELECT id, content FROM memories WHERE user_id = ? ORDER BY id DESC')
@@ -91,7 +91,8 @@ function sync(userId, { force = false } = {}) {
   return job;
 }
 
-/** Drop index items whose entry or memory has been deleted (any account). */
+/** Drop index items whose entry or memory has been deleted, and the folders
+ *  of deleted accounts. */
 async function pruneDeleted() {
   const entryIds = new Set(db.prepare('SELECT id FROM entries').all().map((r) => r.id));
   const memoryIds = new Set(db.prepare('SELECT id FROM memories').all().map((r) => r.id));

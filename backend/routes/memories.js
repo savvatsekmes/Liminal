@@ -311,7 +311,7 @@ router.post('/embed-all', async (req, res) => {
   let alreadyIndexed = new Set();
   if (!force) {
     try {
-      alreadyIndexed = await require('../services/embeddingService').indexedMemoryIds();
+      alreadyIndexed = await require('../services/embeddingService').indexedMemoryIds(undefined, req.userId);
     } catch (err) {
       console.warn('[memories/embed-all] could not enumerate existing index:', err.message);
     }

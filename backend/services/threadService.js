@@ -442,7 +442,7 @@ function kmeans(vecs, k, iters = 20) {
  */
 async function buildReach(userId, corpus) {
   const allEntries = collectAllEntries(userId);
-  const vectors = await require('./embeddingService').entryVectors(allEntries.map((e) => e.id));
+  const vectors = await require('./embeddingService').entryVectors(allEntries.map((e) => e.id), undefined, userId);
   if (vectors.size < 10) return null;
   return {
     allEntries,

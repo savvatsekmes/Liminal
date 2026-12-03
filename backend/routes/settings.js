@@ -154,7 +154,7 @@ router.post('/test-llm', async (req, res) => {
 router.get('/librarian', requireAuth, async (req, res) => {
   const embedding = require('../services/embeddingService');
   const librarian = require('../services/librarianService');
-  res.json({ ...(await embedding.status()), job: librarian.job(req.userId) });
+  res.json({ ...(await embedding.status(req.userId)), job: librarian.job(req.userId) });
 });
 
 router.post('/librarian/build', requireAuth, (req, res) => {

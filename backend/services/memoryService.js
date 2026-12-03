@@ -143,7 +143,7 @@ async function extractAndStoreMemories(currentEntry, portrait, userId = 1, entry
   // supersedes / contradicts, so it has to be on-topic.
   let neighbourMap = new Map(); // id -> { id, content }
   try {
-    const hits = await embedding.queryMemoriesSimilar(currentEntry, 25);
+    const hits = await embedding.queryMemoriesSimilar(currentEntry, 25, undefined, userId);
     if (hits.length) {
       const ids = hits.map((h) => h.memoryId).filter((id) => id != null);
       if (ids.length) {
@@ -653,7 +653,7 @@ async function retrieveRelevantMemories(userId, contextText, options = {}) {
   if (!contextText || !contextText.trim()) return [];
 
   const embedding = require('./embeddingService');
-  const hits = await embedding.queryMemoriesSimilar(contextText.trim(), poolSize);
+  const hits = await embedding.queryMemoriesSimilar(contextText.trim(), poolSize, undefined, userId);
   if (!hits.length) return [];
 
   const ids = hits.map((h) => h.memoryId).filter((id) => id != null);
@@ -746,7 +746,7 @@ async function retrieveSimilarEntries(userId, currentEntryText, currentEntryId, 
   try {
     // The vector index is shared by every account on this machine, so
     // over-fetch and keep only this user's entries (filtered in SQL below).
-    const results = await embedding.querySimilar(currentEntryText, k * 3, currentEntryId ? [currentEntryId] : []);
+    const results = await embedding.querySimilar(currentEntryText, k * 3, currentEntryId ? [currentEntryId] : [], undefined, userId);
 
     if (!results.length) return [];
 
