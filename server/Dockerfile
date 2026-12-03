@@ -14,6 +14,8 @@ WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
+# The quote bank lives with the backend; the frontend imports it at build time.
+COPY backend/data/quotes/ /src/backend/data/quotes/
 RUN npx vite build
 
 # ── Backend (native modules built here, against this Node) ───────────────────
