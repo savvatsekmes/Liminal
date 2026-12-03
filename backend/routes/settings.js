@@ -251,6 +251,7 @@ router.post('/test-tts', async (req, res) => {
         voice: voice || s.get('chatterbox_voice') || 'Imogen.wav',
         exaggeration: parseFloat(s.get('chatterbox_exaggeration') || '0.6'),
         cfg_weight:   parseFloat(s.get('chatterbox_cfg_weight')   || '0.10'),
+        ...require('./tts').serverModelFields(),
       }),
       signal: AbortSignal.timeout(60000),
     });

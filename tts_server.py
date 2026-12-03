@@ -77,6 +77,20 @@ log = logging.getLogger("tts_server")
 PORT       = int(os.environ.get("TTS_PORT", 8100))
 BASE_DIR   = Path(__file__).parent
 
+# Home server (Docker): the container listens on its internal network
+# (TTS_HOST=0.0.0.0) and is never published; only the Liminal backend reaches
+# it. The desktop app keeps the loopback default.
+HOST = os.environ.get("TTS_HOST", "127.0.0.1")
+# GPU memory on a shared card. After TTS_RELEASE_IDLE_S idle seconds, hand
+# PyTorch's cached blocks back to the driver (the loaded model stays). After
+# TTS_UNLOAD_IDLE_MIN idle minutes, unload the models too, so the card drops
+# to ~0; the next request loads them again. 0 turns either off (the default,
+# so the desktop app behaves as before).
+RELEASE_IDLE_S = float(os.environ.get("TTS_RELEASE_IDLE_S", "0") or 0)
+UNLOAD_IDLE_MIN = float(os.environ.get("TTS_UNLOAD_IDLE_MIN", "0") or 0)
+# Load the English model at start-up so the first read-aloud is instant.
+WARM_START = os.environ.get("TTS_WARM_START", "1") != "0"
+
 # Production override: Electron sets LIMINAL_USER_DATA to the per-OS user data
 # directory. In dev (no env var), fall back to the original repo-relative paths
 # so the existing workflow (`python tts_server.py` from repo root) keeps working.
@@ -239,14 +253,24 @@ _model_lock = threading.RLock()  # RLock: _do_generate holds it while calling en
 _current_kind = None  # "original" | "turbo" | "multilingual"
 model = None
 
+import contextvars
+# The English model the backend asked for on this request. A home server's
+# TTS container has no access to Liminal's database, so the backend sends the
+# setting along; the desktop app still has it read from SQLite below.
+_requested_english_model = contextvars.ContextVar("english_model", default=None)
+
 def _read_tts_model_setting() -> str:
     """Read tts_model from SQLite settings; default 'turbo'.
     Valid values: 'turbo', 'original', 'multilingual'. Multilingual is also
     auto-selected for non-English requests; explicit 'multilingual' here lets
     a user pick the multilingual model even for English (e.g. for testing or
     consistency across language switches)."""
+    asked = _requested_english_model.get()
+    if asked in ("turbo", "original", "multilingual"):
+        return asked
     if not DB_PATH.exists():
-        return "turbo"
+        env = os.environ.get("TTS_MODEL", "turbo")
+        return env if env in ("turbo", "original", "multilingual") else "turbo"
     try:
         con = sqlite3.connect(str(DB_PATH))
         row = con.execute("SELECT value FROM settings WHERE key='tts_model'").fetchone()
@@ -454,6 +478,7 @@ class SpeechRequest(BaseModel):
     cfg_weight: float = 0.5
     temperature: float = 1.3
     language: str = "en"  # ISO 639-1; "en" routes to English-only model
+    english_model: str | None = None  # 'turbo' | 'original' | 'multilingual' (sent by a home server's backend)
 
 @app.get("/v1/models")
 def list_models():
@@ -469,11 +494,14 @@ class PreloadRequest(BaseModel):
     # right model on language change / Set-click without producing audio.
     kind: str | None = None
     language: str | None = None
+    english_model: str | None = None
 
 @app.post("/v1/preload")
 def preload(req: PreloadRequest):
     """Trigger model swap to the requested kind. Returns once loaded so the
     client can display a 'loading' overlay while waiting. No audio produced."""
+    _requested_english_model.set(req.english_model)
+    _mark_activity()
     if req.kind:
         kind = req.kind
     elif req.language is not None:
@@ -483,6 +511,7 @@ def preload(req: PreloadRequest):
     if kind not in _KIND_TO_CLASS or _KIND_TO_CLASS[kind] is None:
         raise HTTPException(status_code=400, detail=f"unsupported kind: {kind}")
     ensure_model(kind)
+    _mark_activity()
     return {"ok": True, "kind": kind, "current": _current_kind}
 
 @app.get("/device")
@@ -565,6 +594,8 @@ def generate_chunk(text, voice_path, exaggeration, cfg_weight, temperature, lang
 def synthesise(req: SpeechRequest):
     if not req.input.strip():
         raise HTTPException(status_code=400, detail="input is required")
+    _requested_english_model.set(req.english_model)
+    _mark_activity()
 
     # Resolve voice file
     # Only a plain file name inside VOICES_DIR — never an arbitrary path or
@@ -614,6 +645,7 @@ def synthesise(req: SpeechRequest):
     buf = io.BytesIO()
     sf.write(buf, combined, sr, format="WAV")
     wav_bytes = _embed_wav_synthetic_metadata(buf.getvalue())
+    _mark_activity()
 
     return Response(
         content=wav_bytes,
@@ -736,7 +768,7 @@ def whisper_preload(req: WhisperPreloadRequest):
 _MAX_AUDIO_BYTES = 50 * 1024 * 1024  # ~an hour of compressed speech
 
 @app.post("/v1/transcribe")
-async def transcribe(audio: UploadFile = File(...), language: str | None = Form(None)):
+async def transcribe(audio: UploadFile = File(...), language: str | None = Form(None), model: str | None = Form(None)):
     """Transcribe an uploaded audio file (any format faster-whisper/ffmpeg accepts).
     `language` is optional ISO 639-1; omit for auto-detect."""
     try:
@@ -749,9 +781,13 @@ async def transcribe(audio: UploadFile = File(...), language: str | None = Form(
         def run():
             # faster-whisper accepts a file-like or path; an in-memory BytesIO
             # is simplest. Segments are lazy — the work happens in the join.
-            model = _ensure_whisper()
-            segments, info = model.transcribe(io.BytesIO(data), language=language or None, vad_filter=True)
+            # A home server's backend names the Whisper model (the container
+            # can't read Liminal's settings); the desktop reads it from SQLite.
+            wm = _ensure_whisper(model if model in _WHISPER_VALID else None)
+            _mark_activity()
+            segments, info = wm.transcribe(io.BytesIO(data), language=language or None, vad_filter=True)
             text = "".join(seg.text for seg in segments).strip()
+            _mark_activity()
             return {"text": text, "language": info.language, "duration": info.duration}
 
         # Off the event loop: a model load or a long dictation used to block
@@ -764,14 +800,80 @@ async def transcribe(audio: UploadFile = File(...), language: str | None = Form(
         log.exception("transcribe failed")
         raise HTTPException(status_code=500, detail=str(e))
 
+# ── Idle GPU memory release (home server) ────────────────────────────────────
+# Borrowed from Seraph's Chatterbox: the card is shared with an LLM and other
+# services, so memory goes back once nothing has used TTS or Whisper for a
+# while. Debounced, so back-to-back chunks don't pay the re-allocation cost.
+import time
+_last_activity = time.monotonic()
+_release_timer = None
+_release_lock = threading.Lock()
+
+def _cuda():
+    return DEVICE.startswith("cuda") and torch.cuda.is_available()
+
+def _release_cache():
+    # Wait for any generation in progress (it holds _model_lock).
+    with _model_lock:
+        gc.collect()
+        if not _cuda():
+            return
+        torch.cuda.empty_cache()
+    log.info(f"Idle: released cached GPU memory (reserved now {torch.cuda.memory_reserved() / 2**20:.0f} MiB)")
+
+def _mark_activity():
+    global _last_activity, _release_timer
+    _last_activity = time.monotonic()
+    if RELEASE_IDLE_S <= 0 or not _cuda():
+        return
+    with _release_lock:
+        if _release_timer is not None:
+            _release_timer.cancel()
+        _release_timer = threading.Timer(RELEASE_IDLE_S, _release_cache)
+        _release_timer.daemon = True
+        _release_timer.start()
+
+def _unload_when_idle():
+    """Unload both models after UNLOAD_IDLE_MIN idle minutes; reload on demand."""
+    global model, _current_kind, _whisper_model, _whisper_loaded_name
+    while True:
+        time.sleep(30)
+        if time.monotonic() - _last_activity < UNLOAD_IDLE_MIN * 60:
+            continue
+        if model is None and _whisper_model is None:
+            continue
+        # Never pull a model out from under a request: take both locks.
+        with _model_lock, _whisper_lock:
+            if time.monotonic() - _last_activity < UNLOAD_IDLE_MIN * 60:
+                continue
+            if model is not None:
+                log.info(f"Idle for {UNLOAD_IDLE_MIN:g} min: unloading {_current_kind} model")
+                try:
+                    model.t3.to("cpu")
+                except Exception:
+                    pass
+                model = None
+                _current_kind = None
+            if _whisper_model is not None:
+                log.info(f"Idle for {UNLOAD_IDLE_MIN:g} min: unloading Whisper {_whisper_loaded_name}")
+                _whisper_model = None
+                _whisper_loaded_name = None
+            _release_cache()
+
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
     log.info(f"Voices: {VOICES_DIR}")
     # Warm-start with the user's preferred English model — keeps the common
     # case fast. Inside __main__ so multiprocessing workers don't re-trigger it.
-    ensure_model(resolve_model_kind("en"))
-    log.info(f"Starting on http://localhost:{PORT}")
-    # Loopback only: the Liminal backend is the sole client, and other devices
-    # reach TTS through its authenticated /api/tts routes.
-    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
+    if WARM_START:
+        ensure_model(resolve_model_kind("en"))
+        _mark_activity()
+    if UNLOAD_IDLE_MIN > 0:
+        threading.Thread(target=_unload_when_idle, daemon=True).start()
+    log.info(f"Starting on http://{HOST}:{PORT}")
+    # Desktop: loopback only — the Liminal backend is the sole client, and
+    # other devices reach TTS through its authenticated /api/tts routes.
+    # Home server: TTS_HOST=0.0.0.0 inside a container on an internal Docker
+    # network that isn't published, so the same holds.
+    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")

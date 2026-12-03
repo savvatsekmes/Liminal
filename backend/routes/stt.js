@@ -59,6 +59,12 @@ router.post('/transcribe', upload.single('audio'), async (req, res) => {
       contentType: req.file.mimetype || 'audio/webm',
     });
     if (req.body.language) form.append('language', req.body.language);
+    // Home server: name the Whisper model (the TTS container can't read our
+    // settings; the desktop TTS server reads it from SQLite).
+    if (require('../serverMode').SERVER_MODE) {
+      const wm = s.get('whisper_model');
+      if (VALID_WHISPER.includes(wm)) form.append('model', wm);
+    }
 
     const r = await fetch(`${getChatterboxUrl()}/v1/transcribe`, {
       method: 'POST',

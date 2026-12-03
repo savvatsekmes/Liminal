@@ -18,6 +18,15 @@ router.use((req, res, next) => (
   req.method === 'GET' && req.path === '/status' ? next() : requireAuth(req, res, next)
 ));
 
+// Home server: the TTS container can't read Liminal's database, so the admin's
+// model choice travels with each request. (The desktop TTS server reads it
+// from SQLite itself.)
+function serverModelFields() {
+  if (!require('../serverMode').SERVER_MODE) return {};
+  const m = require('../services/settingsService').get('tts_model');
+  return ['turbo', 'original', 'multilingual'].includes(m) ? { english_model: m } : {};
+}
+
 function getChatterboxUrl() {
   return require('../services/settingsService').get('chatterbox_url') || 'http://localhost:8100';
 }
@@ -186,7 +195,7 @@ router.post('/preload', async (req, res) => {
     const r = await fetch(`${url}/v1/preload`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind: kind || null, language: language || null }),
+      body: JSON.stringify({ kind: kind || null, language: language || null, ...serverModelFields() }),
       signal: AbortSignal.timeout(120000), // model load can take ~30-60s
     });
     if (!r.ok) {
@@ -229,6 +238,7 @@ async function speakChatterbox(req, res, s) {
         cfg_weight: Number(cfg_weight),
         temperature: Number(temperature),
         language,
+        ...serverModelFields(),
       }),
       signal: AbortSignal.timeout(120000),
     });
@@ -360,3 +370,4 @@ router.post('/pin-model', requireAdminOnServer, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.serverModelFields = serverModelFields;
