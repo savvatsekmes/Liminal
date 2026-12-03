@@ -82,7 +82,7 @@ router.post('/transcribe', upload.single('audio'), async (req, res) => {
 // Python server reads `whisper_model` from SQLite at swap time, so we just need
 // to write the bare key (not a per-user namespace).
 const VALID_WHISPER = ['tiny', 'base', 'small', 'medium', 'large-v3'];
-router.post('/pin-model', express.json(), async (req, res) => {
+router.post('/pin-model', require('../serverMode').requireAdminOnServer, express.json(), async (req, res) => {
   const { model } = req.body || {};
   if (!VALID_WHISPER.includes(model)) {
     return res.status(400).json({ error: `model must be one of ${VALID_WHISPER.join(', ')}` });

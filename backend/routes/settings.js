@@ -55,6 +55,20 @@ router.put('/', (req, res) => {
     }
   }
 
+  // Home server: fixed settings can't be changed here, and admin-only ones
+  // are written once for everyone, by the admin.
+  const sm = require('../serverMode');
+  if (sm.SERVER_MODE) {
+    const admin = sm.isAdmin(req.userId);
+    for (const key of Object.keys(updates)) {
+      if (sm.FIXED_SETTINGS[key]) delete updates[key];
+      else if (sm.ADMIN_ONLY_SETTINGS.has(key)) {
+        if (admin) s.setGlobal(key, updates[key]);
+        delete updates[key];
+      }
+    }
+  }
+
   // Auth middleware has set the per-user context, so setMany writes every
   // key under this user's namespace automatically. No special-casing needed.
   s.setMany(updates);
@@ -91,7 +105,8 @@ router.get('/builtin', (req, res) => {
 
 // Start (or resume) downloading a model from the catalog. Runs in the
 // background; GET /builtin reports progress.
-router.post('/builtin/download', (req, res) => {
+const { requireAdminOnServer } = require('../serverMode');
+router.post('/builtin/download', requireAdminOnServer, (req, res) => {
   try {
     require('../services/modelCatalog').startDownload(String(req.body?.id || ''));
     res.json({ ok: true });
@@ -100,14 +115,14 @@ router.post('/builtin/download', (req, res) => {
   }
 });
 
-router.post('/builtin/download/cancel', (req, res) => {
+router.post('/builtin/download/cancel', requireAdminOnServer, (req, res) => {
   require('../services/modelCatalog').cancelDownload(String(req.body?.id || ''));
   res.json({ ok: true });
 });
 
 // Delete a downloaded model (Liminal's own models folder only). If it was
 // the selected model, the selection is cleared and the engine stopped.
-router.delete('/builtin/models/:id', (req, res) => {
+router.delete('/builtin/models/:id', requireAdminOnServer, (req, res) => {
   try {
     const catalogs = require('../services/modelCatalog');
     const builtin = require('../services/builtinLlm');

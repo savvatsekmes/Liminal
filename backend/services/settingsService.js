@@ -87,9 +87,14 @@ function getCurrentUserId() {
 // ── Core get/set ─────────────────────────────────────────────────────────────
 
 function get(key) {
+  // Home server: machine-wide settings come from .env or the admin's global
+  // value, never from one person's own row (see serverMode.js).
+  const sm = require('../serverMode');
+  if (sm.SERVER_MODE && sm.FIXED_SETTINGS[key]) return sm.FIXED_SETTINGS[key]();
+  const sharedOnly = sm.SERVER_MODE && sm.ADMIN_ONLY_SETTINGS.has(key);
   // Prefer this user's value when we're inside a request context.
   const userId = getCurrentUserId();
-  if (userId) {
+  if (userId && !sharedOnly) {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(`${key}::${userId}`);
     if (row) return openSecret(key, row.value, userId);
   }

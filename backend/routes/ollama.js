@@ -214,7 +214,8 @@ async function ensureOllamaPinnedOnStartup() {
   }
 }
 
-router.post('/pin-gpu', async (req, res) => {
+const { requireAdminOnServer, desktopOnly } = require('../serverMode');
+router.post('/pin-gpu', desktopOnly, async (req, res) => {
   const { gpuName } = req.body || {};
   const result = await applyOllamaPin(gpuName);
   if (!result.ok) {
@@ -258,7 +259,7 @@ router.get('/models', async (req, res) => {
 
 // ── POST /api/ollama/pull ─────────────────────────────────────────────────────
 // Stream a model pull from Ollama — SSE-style chunked response
-router.post('/pull', async (req, res) => {
+router.post('/pull', requireAdminOnServer, async (req, res) => {
   const { model } = req.body;
   if (!model) return res.status(400).json({ error: 'model required' });
 

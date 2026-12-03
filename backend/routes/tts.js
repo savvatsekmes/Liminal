@@ -292,7 +292,8 @@ function preprocessText(text) {
 // Saves the tts_device setting and restarts the TTS server so it picks up
 // the new device on its next load. TTS reads tts_device from SQLite at spawn,
 // so a simple kill + respawn via Electron's control server is enough.
-router.post('/pin-gpu', async (req, res) => {
+const { requireAdminOnServer, desktopOnly } = require('../serverMode');
+router.post('/pin-gpu', desktopOnly, async (req, res) => {
   const { gpuName } = req.body || {};
   if (!gpuName) return res.status(400).json({ error: 'gpuName is required' });
   try {
@@ -338,7 +339,7 @@ router.post('/pin-gpu', async (req, res) => {
 // auto-loads the model during boot before /api/tts/preload arrives, which
 // makes the loading toast flash for a fraction of a second instead of staying
 // up for the actual ~5-30s swap.
-router.post('/pin-model', async (req, res) => {
+router.post('/pin-model', requireAdminOnServer, async (req, res) => {
   const { model } = req.body || {};
   if (!['turbo', 'original', 'multilingual'].includes(model)) {
     return res.status(400).json({ error: "model must be 'turbo', 'original', or 'multilingual'" });

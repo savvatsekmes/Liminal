@@ -30,3 +30,44 @@ module.exports = {
   extraHostAllowed,
   TRUST_PROXY: process.env.LIMINAL_TRUST_PROXY === '1',
 };
+
+// ── Machine-wide settings on a shared server ────────────────────────────────
+// On the desktop every setting is the user's own. On a home server some of
+// them reach the machine itself, so they are fixed or admin-only:
+//   FIXED       come from the environment (.env); nobody changes them in the
+//               app. A per-user value could otherwise point the server at an
+//               arbitrary URL or folder.
+//   ADMIN_ONLY  one value for everyone, set by the admin in Settings.
+const FIXED_SETTINGS = {
+  chatterbox_url: () => process.env.LIMINAL_TTS_URL || 'http://tts:8100',
+  voices_path: () => '',
+  tts_device: () => 'auto',        // the GPU is picked in .env (TTS_GPU)
+  llm_device: () => 'auto',
+  backup_location: () => '',       // the server's own backups are set in .env
+  auto_backup_enabled: () => 'false',
+};
+const ADMIN_ONLY_SETTINGS = new Set(['ollama_url', 'tts_model', 'whisper_model']);
+
+/** Express middleware: in server mode, only the admin may continue. */
+function requireAdminOnServer(req, res, next) {
+  if (!SERVER_MODE) return next();
+  const me = require('./database').prepare('SELECT is_admin FROM users WHERE id = ?').get(req.userId);
+  if (!me?.is_admin) return res.status(403).json({ error: 'Only the server admin can change this.' });
+  next();
+}
+
+/** Express middleware: not available on a home server (set in .env instead). */
+function desktopOnly(req, res, next) {
+  if (!SERVER_MODE) return next();
+  res.status(400).json({ error: 'On a home server this is set in the .env file, not in the app.' });
+}
+
+function isAdmin(userId) {
+  return !!require('./database').prepare('SELECT is_admin FROM users WHERE id = ?').get(userId)?.is_admin;
+}
+
+module.exports.FIXED_SETTINGS = FIXED_SETTINGS;
+module.exports.ADMIN_ONLY_SETTINGS = ADMIN_ONLY_SETTINGS;
+module.exports.requireAdminOnServer = requireAdminOnServer;
+module.exports.desktopOnly = desktopOnly;
+module.exports.isAdmin = isAdmin;
