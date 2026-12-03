@@ -13,9 +13,17 @@ router.use(requireAuth);
 function parseTags(raw) {
   try { return JSON.parse(raw || '[]'); } catch { return []; }
 }
+// Titles are encrypted with the account's key (they're usually the opening
+// words of the chat). Always called inside a signed-in request.
 function sessionRow(row) {
   if (!row) return null;
-  return { ...row, tags: parseTags(row.tags), auto_tags: parseTags(row.auto_tags) };
+  const userId = row.user_id ?? require('../services/settingsService').getCurrentUserId();
+  return {
+    ...row,
+    title: safeDecrypt(userId, row.title),
+    tags: parseTags(row.tags),
+    auto_tags: parseTags(row.auto_tags),
+  };
 }
 
 // Same dedupe + manual-wins rule as entries/notes — manual `tags` always
@@ -113,7 +121,7 @@ router.post('/sessions/import', (req, res) => {
 
   const sessionResult = db.prepare(
     'INSERT INTO oracle_sessions (user_id, archetype, title) VALUES (?, ?, ?)'
-  ).run(req.userId, archetype, question.trim().slice(0, 80));
+  ).run(req.userId, archetype, encryptField(req.userId, question.trim().slice(0, 80)));
 
   const sessionId = sessionResult.lastInsertRowid;
 
@@ -126,7 +134,7 @@ router.post('/sessions/import', (req, res) => {
   ).run(sessionId, 'assistant', encryptField(req.userId, answer.trim()), archetype);
 
   const session = db.prepare('SELECT * FROM oracle_sessions WHERE id = ?').get(sessionId);
-  res.json(session);
+  res.json(sessionRow(session));
 });
 
 // ── POST /api/oracle/sessions ──────────────────────────────────────────────
@@ -157,7 +165,7 @@ router.post('/sessions', (req, res) => {
   try {
     const result = db.prepare(
       'INSERT INTO oracle_sessions (user_id, archetype, source_entry_id, source_note_id, title) VALUES (?, ?, ?, ?, ?)'
-    ).run(req.userId, archetype, sourceEntryId || null, sourceNoteId || null, title);
+    ).run(req.userId, archetype, sourceEntryId || null, sourceNoteId || null, encryptField(req.userId, title));
     const sessionId = result.lastInsertRowid;
 
     // Bidirectional link: update the source entry/note with the new session id
@@ -311,7 +319,7 @@ router.post('/sessions/:id/messages', async (req, res) => {
   ).get(session.id).n;
   if (msgCount === 1) {
     const title = content.trim().slice(0, 80);
-    db.prepare('UPDATE oracle_sessions SET title = ? WHERE id = ?').run(title, session.id);
+    db.prepare('UPDATE oracle_sessions SET title = ? WHERE id = ?').run(encryptField(req.userId, title), session.id);
   }
 
   // Load full conversation history, filtering out empty responses. Messages on

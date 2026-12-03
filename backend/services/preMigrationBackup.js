@@ -18,8 +18,14 @@ const { DATA_DIR } = require('../paths');
 const DIR = path.join(DATA_DIR, 'backups', 'pre-migration');
 const pending = new Map(); // tag → Promise<string|null>
 
-function doneKey(tag) {
-  return `pre_migration_backup_${tag}`;
+// Its own table, not settings (settings rows show in Settings and travel
+// inside backups).
+function table(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS migration_backups (
+    tag     TEXT PRIMARY KEY,
+    result  TEXT NOT NULL,
+    done_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
 }
 
 /**
@@ -32,12 +38,9 @@ function ensure(tag) {
   if (pending.has(tag)) return pending.get(tag);
   const p = (async () => {
     const db = require('../database');
-    const done = db.prepare('SELECT value FROM settings WHERE key = ?').get(doneKey(tag));
-    if (done?.value) return null;
-    const mark = (value) => db.prepare(`
-      INSERT INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-    `).run(doneKey(tag), value);
+    table(db);
+    if (db.prepare('SELECT 1 FROM migration_backups WHERE tag = ?').get(tag)) return null;
+    const mark = (result) => db.prepare('INSERT OR REPLACE INTO migration_backups (tag, result) VALUES (?, ?)').run(tag, result);
 
     // Nothing to protect on a brand-new install.
     const users = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;

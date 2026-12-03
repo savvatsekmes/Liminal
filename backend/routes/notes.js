@@ -308,7 +308,7 @@ router.post('/:id/reflect', async (req, res) => {
   const llm = require('../services/llmService');
   const memoryService = require('../services/memoryService');
   const db2 = require('../database');
-  const portrait = db2.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+  const portrait = require('../services/portraitStore').get(req.userId);
   const memorySummary = await memoryService.synthesizeMemory(req.userId);
 
   const typeContext = {

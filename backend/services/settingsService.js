@@ -28,8 +28,22 @@ const db = require('../database');
 
 const userContext = new AsyncLocalStorage();
 
-// Keys that hold API secrets — masked in GET responses
+// Keys that hold API secrets — masked in GET responses, and stored encrypted
+// with the account's key when they're one person's own (<key>::<userId>).
+// Bare/global values (older installs, or a server's .env) are not per-user.
 const SECRET_KEYS = new Set(['anthropic_api_key', 'openai_api_key', 'tavily_api_key']);
+
+// Lazy: rowCrypto doesn't depend on settings, but keep startup order simple.
+function rowCrypto() { return require('./rowCrypto'); }
+function sealSecret(key, value, userId) {
+  if (!userId || !SECRET_KEYS.has(key) || !value) return value;
+  const rc = rowCrypto();
+  return rc.hasUserKey(userId) ? rc.encryptField(userId, value) : value;
+}
+function openSecret(key, value, userId) {
+  if (!userId || !SECRET_KEYS.has(key)) return value;
+  return rowCrypto().safeDecrypt(userId, value);
+}
 
 // Defaults (used when neither DB nor .env has a value)
 const DEFAULTS = {
@@ -77,7 +91,7 @@ function get(key) {
   const userId = getCurrentUserId();
   if (userId) {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(`${key}::${userId}`);
-    if (row) return row.value;
+    if (row) return openSecret(key, row.value, userId);
   }
   // Fall back to the bare key (legacy global value), then .env, then DEFAULTS.
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -105,7 +119,7 @@ function set(key, value) {
     INSERT INTO settings (key, value, updated_at)
     VALUES (?, ?, CURRENT_TIMESTAMP)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-  `).run(writeKey, String(value));
+  `).run(writeKey, sealSecret(key, String(value), userId));
 }
 
 function setMany(obj) {
@@ -118,7 +132,7 @@ function setMany(obj) {
   const tx = db.transaction((pairs) => {
     for (const [k, v] of pairs) {
       const writeKey = userId ? `${k}::${userId}` : k;
-      upsert.run(writeKey, String(v ?? ''));
+      upsert.run(writeKey, sealSecret(k, String(v ?? ''), userId));
     }
   });
   tx(Object.entries(obj));
@@ -146,7 +160,7 @@ function getAll() {
     for (const { key, value } of userRows) {
       const baseKey = key.slice(0, key.indexOf('::'));
       if (baseKey in result || baseKey in DEFAULTS) continue; // already handled
-      result[baseKey] = SECRET_KEYS.has(baseKey) ? maskSecret(value) : value;
+      result[baseKey] = SECRET_KEYS.has(baseKey) ? maskSecret(openSecret(baseKey, value, userId)) : value;
     }
   }
   return result;
@@ -176,6 +190,6 @@ function setGlobal(key, value) {
 }
 
 module.exports = {
-  get, set, setMany, getAll, hasSecret, SECRET_KEYS,
+  get, set, setMany, getAll, hasSecret, SECRET_KEYS, sealSecret, openSecret,
   getForUser, setForUser, runWithUserContext, setGlobal, getCurrentUserId,
 };

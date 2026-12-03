@@ -5,6 +5,8 @@ const fetch = require('node-fetch');
 const sharp = require('sharp');
 const db = require('../database');
 const { requireAuth } = require('../middleware/auth');
+// Photo descriptions say what's in someone's photos: encrypted with their key.
+const { encryptField, safeDecrypt } = require('../services/rowCrypto');
 
 router.use(requireAuth);
 
@@ -40,7 +42,7 @@ router.post('/analyze', async (req, res) => {
   ).get(hash, req.userId);
 
   if (cached?.description) {
-    return res.json({ description: cached.description, hash, cached: true });
+    return res.json({ description: safeDecrypt(req.userId, cached.description), hash, cached: true });
   }
 
   // Convert to JPEG and resize to max 1024px (fixes webp issues, speeds up vision)
@@ -63,7 +65,7 @@ router.post('/analyze', async (req, res) => {
       db.prepare(
         `INSERT OR REPLACE INTO image_descriptions (image_hash, user_id, description)
          VALUES (?, ?, ?)`
-      ).run(hash, req.userId, description);
+      ).run(hash, req.userId, encryptField(req.userId, description));
     }
     res.json({ description, hash, cached: false });
   };
@@ -149,7 +151,7 @@ function buildImageContext(userId, htmlContent) {
     ).get(hash, userId);
 
     if (row?.description) {
-      descriptions.push(`IMAGE: ${row.description}`);
+      descriptions.push(`IMAGE: ${safeDecrypt(userId, row.description)}`);
     }
   }
 

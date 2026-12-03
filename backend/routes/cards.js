@@ -118,7 +118,7 @@ router.get('/daily', async (req, res) => {
 
   // Generate a personalized daily reading via LLM
   try {
-    const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+    const portrait = require('../services/portraitStore').get(req.userId);
     const displayName = require('../services/settingsService').getForUser('display_name', req.userId);
     let context = '';
     if (portrait) {
@@ -205,7 +205,7 @@ router.post('/reading', async (req, res) => {
   const userQuestion = typeof question === 'string' ? question.trim().slice(0, 500) : '';
 
   // Load portrait for personalisation
-  const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+  const portrait = require('../services/portraitStore').get(req.userId);
   const displayName = require('../services/settingsService').getForUser('display_name', req.userId);
 
   // Build portrait context
@@ -326,7 +326,7 @@ router.post('/pull', async (req, res) => {
   if (numCards <= 0) return res.json({ cards: [] });
 
   // Gather context
-  const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+  const portrait = require('../services/portraitStore').get(req.userId);
   const displayName = require('../services/settingsService').getForUser('display_name', req.userId);
   const memoryService = require('../services/memoryService');
 

@@ -2,12 +2,13 @@ const express = require('express');
 const router = express.Router();
 const db = require('../database');
 const { requireAuth } = require('../middleware/auth');
+const portraitStore = require('../services/portraitStore');
 
 router.use(requireAuth);
 
 // ── GET /api/portrait ────────────────────────────────────────────────────────
 router.get('/', (req, res) => {
-  const row = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+  const row = require('../services/portraitStore').get(req.userId);
   console.log(`[portrait] GET userId=${req.userId} archetype_voices_raw=${row?.archetype_voices}`);
   if (!row) return res.json({});
 
@@ -93,7 +94,7 @@ router.put('/', (req, res) => {
   };
 
   for (const [key, val] of Object.entries(stringFields)) {
-    if (val !== undefined) { fields.push(`${key} = ?`); params.push(val); }
+    if (val !== undefined) { fields.push(`${key} = ?`); params.push(portraitStore.encodeField(req.userId, key, val)); }
   }
 
   for (const [key, val] of Object.entries(intFields)) {
@@ -137,7 +138,7 @@ router.put('/', (req, res) => {
   // path goes through /generate, which clears this flag). Auto-save sending
   // the same description back is a no-op.
   if (character_description !== undefined) {
-    const current = db.prepare('SELECT character_description FROM portrait WHERE user_id = ?').get(req.userId);
+    const current = portraitStore.get(req.userId);
     if (current && current.character_description !== character_description) {
       fields.push('character_description_edited = 1');
     }
@@ -150,7 +151,7 @@ router.put('/', (req, res) => {
 
   db.prepare(`UPDATE portrait SET ${fields.join(', ')} WHERE user_id = ?`).run(...params);
 
-  const updated = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+  const updated = require('../services/portraitStore').get(req.userId);
   res.json({
     ...updated,
     archetypes: parseJSON(updated.archetypes, []),
@@ -164,7 +165,7 @@ router.put('/', (req, res) => {
 // Generate a character portrait description from portrait data using the LLM.
 // Saves the result to the DB and returns it.
 router.post('/generate', async (req, res) => {
-  const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+  const portrait = require('../services/portraitStore').get(req.userId);
   if (!portrait) return res.status(404).json({ error: 'Portrait not found' });
 
   const llm = require('../services/llmService');
@@ -243,7 +244,7 @@ Return only the portrait text. No headers, no preamble.`;
     const description = await llm.call(systemPrompt, lines.join('\n'), { maxTokens: 1000 });
     const trimmed = description.trim();
 
-    db.prepare('UPDATE portrait SET character_description = ?, character_description_edited = 0, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?').run(trimmed, req.userId);
+    db.prepare('UPDATE portrait SET character_description = ?, character_description_edited = 0, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?').run(portraitStore.encodeField(req.userId, 'character_description', trimmed), req.userId);
 
     res.json({ character_description: trimmed, character_description_edited: 0 });
   } catch (err) {

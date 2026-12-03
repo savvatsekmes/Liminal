@@ -1299,7 +1299,7 @@ function buildTonePermissions(portrait) {
 // prior assistant turns did. Injecting this as a turn-pair right before the
 // current user message wins on recency.
 function buildToneRefresher(userId) {
-  const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(userId);
+  const portrait = require('./portraitStore').get(userId);
   const sw = portrait?.slider_swearing ?? 0;
   const sex = !!portrait?.sexual_content_enabled;
   const sw_line =
@@ -1466,7 +1466,7 @@ Rules:
 
 async function buildAskSystemPrompt(userId, archetype = 'Direct Friend', askContextText = '') {
   scheduleTimeAnchoring(userId); // one-time date fix-up of old memories, in the background
-  const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(userId);
+  const portrait = require('./portraitStore').get(userId);
   const sections = [];
   const skyWeight = portrait?.slider_sky_weight ?? 50;
   const portraitWeight = portrait?.slider_portrait_weight ?? 50;
@@ -1599,7 +1599,7 @@ function buildTimeContext() {
 // to the chat this turn — so the route can link the entries it mentions.
 async function buildOracleSystemPrompt(userId, archetype = 'Zen', session = null, oracleContextText = '', meta = null) {
   scheduleTimeAnchoring(userId); // one-time date fix-up of old memories, in the background
-  const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(userId);
+  const portrait = require('./portraitStore').get(userId);
   const sections = [];
   const skyWeight = portrait?.slider_sky_weight ?? 50;
   const portraitWeight = portrait?.slider_portrait_weight ?? 50;

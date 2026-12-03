@@ -738,6 +738,7 @@ router.post('/restore-backup', backupUpload.single('backup'), async (req, res) =
     }
     if (Array.isArray(data.oracle_sessions)) {
       for (const s of data.oracle_sessions) {
+        if (typeof s.title === 'string') s.title = dec(s.title);
         if (Array.isArray(s.messages)) {
           for (const m of s.messages) if (typeof m.content === 'string') m.content = dec(m.content);
         }
@@ -771,6 +772,16 @@ router.post('/restore-backup', backupUpload.single('backup'), async (req, res) =
     if (Array.isArray(data.note_versions)) {
       for (const v of data.note_versions) {
         if (typeof v.body === 'string') v.body = dec(v.body);
+      }
+    }
+    if (data.settings && typeof data.settings === 'object') {
+      for (const k of s.SECRET_KEYS) {
+        if (typeof data.settings[k] === 'string') data.settings[k] = dec(data.settings[k]);
+      }
+    }
+    if (data.portrait && typeof data.portrait === 'object') {
+      for (const f of require('../services/portraitStore').ENCRYPTED_FIELDS) {
+        if (typeof data.portrait[f] === 'string') data.portrait[f] = dec(data.portrait[f]);
       }
     }
     if (data.memory_summary && typeof data.memory_summary.summary === 'string') {
@@ -879,6 +890,7 @@ function buildExportData(userId, opts = {}) {
     SELECT id, archetype, title, threaded_at, created_at FROM oracle_sessions WHERE user_id = ? ORDER BY created_at DESC
   `).all(userId).map(session => ({
     ...session,
+    title: dec(session.title),
     messages: db.prepare(
       'SELECT role, content, archetype, created_at FROM oracle_messages WHERE session_id = ? ORDER BY created_at'
     ).all(session.id).map(m => ({ ...m, content: dec(m.content) })),
@@ -905,7 +917,10 @@ function buildExportData(userId, opts = {}) {
   `).all(userId).map(v => ({ ...v, body: dec(v.body) }));
 
   // ── Per-user singleton data ──────────────────────────────────────────────────
-  const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(userId);
+  // v5 keeps the encrypted portrait fields as they are on disk.
+  const portrait = opts.keepFieldCipher
+    ? db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(userId)
+    : require('../services/portraitStore').get(userId);
   const memoryRow = db.prepare('SELECT summary, updated_at FROM memory WHERE user_id = ?').get(userId);
   const memory = memoryRow ? { ...memoryRow, summary: dec(memoryRow.summary) } : null;
 
@@ -941,7 +956,9 @@ function buildExportData(userId, opts = {}) {
   const userRows = db.prepare("SELECT key, value FROM settings WHERE key LIKE ?").all(`%::${userId}`);
   for (const { key, value } of userRows) {
     const baseKey = key.slice(0, key.indexOf('::'));
-    settingsObj[baseKey] = value;
+    // API keys are encrypted per user: open them for a plain export, keep
+    // them sealed for v5 (the restorer opens them with the backup's key).
+    settingsObj[baseKey] = (s.SECRET_KEYS.has(baseKey) && !opts.keepFieldCipher) ? s.openSecret(baseKey, value, userId) : value;
   }
 
   // Export only the current user (not all users)
@@ -1090,7 +1107,7 @@ function importDataIntoDb(data, entries, notes, oracleSessions, reflections, not
     try {
       const result = insertSession.run({
         archetype: sess.archetype || 'Auto',
-        title: sess.title || '',
+        title: enc(sess.title || ''),
         threaded_at: sess.threaded_at || null,
         created_at: sess.created_at || new Date().toISOString(),
         user_id: userId,
@@ -1164,7 +1181,8 @@ function importDataIntoDb(data, entries, notes, oracleSessions, reflections, not
       userId,
       ...colsToSet.map(col => {
         const v = portrait[col];
-        return (typeof v === 'object' && v !== null) ? JSON.stringify(v) : v;
+        if (typeof v === 'object' && v !== null) return JSON.stringify(v);
+        return require('../services/portraitStore').encodeField(userId, col, v);
       }),
     ];
     try {

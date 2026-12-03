@@ -4,7 +4,17 @@ const { requireAuth } = require('../middleware/auth');
 const llm = require('../services/llmService');
 const settingsService = require('../services/settingsService');
 const db = require('../database');
-const { safeDecrypt } = require('../services/rowCrypto');
+const { safeDecrypt, encryptField } = require('../services/rowCrypto');
+
+// Home cards (pulse, insight, portrait snippet, sky) are cached per user in
+// home_cache. The cached text is drawn from the journal, so it's stored
+// encrypted with the account's key. An unreadable cache just regenerates.
+function cacheData(userId, cached) {
+  try { return JSON.parse(safeDecrypt(userId, cached.data)); } catch { return null; }
+}
+function cacheValue(userId, result) {
+  return encryptField(userId, JSON.stringify(result));
+}
 
 router.use(requireAuth);
 
@@ -25,8 +35,8 @@ router.get('/pulse', async (req, res) => {
     "SELECT data, entry_hash FROM home_cache WHERE user_id = ? AND cache_key = 'pulse'"
   ).get(req.userId);
 
-  if (cached && cached.entry_hash === entryHash) {
-    return res.json(JSON.parse(cached.data));
+  if (cached && cached.entry_hash === entryHash && cacheData(req.userId, cached)) {
+    return res.json(cacheData(req.userId, cached));
   }
 
   // Calculate days ago
@@ -34,7 +44,7 @@ router.get('/pulse', async (req, res) => {
   const daysLabel = daysAgo === 0 ? 'today' : daysAgo === 1 ? 'yesterday' : `${daysAgo} days ago`;
 
   // Load portrait for context
-  const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+  const portrait = require('../services/portraitStore').get(req.userId);
   const displayName = settingsService.getForUser('display_name', req.userId);
   let context = '';
   if (displayName) context += `Name: ${displayName}. `;
@@ -57,7 +67,7 @@ router.get('/pulse', async (req, res) => {
 
     db.prepare(
       "INSERT OR REPLACE INTO home_cache (user_id, cache_key, data, entry_hash) VALUES (?, 'pulse', ?, ?)"
-    ).run(req.userId, JSON.stringify(result), entryHash);
+    ).run(req.userId, cacheValue(req.userId, result), entryHash);
 
     res.json(result);
   } catch (err) {
@@ -84,13 +94,13 @@ router.get('/insight', async (req, res) => {
       "SELECT data, entry_hash FROM home_cache WHERE user_id = ? AND cache_key = 'insight'"
     ).get(req.userId);
 
-    if (cached && cached.entry_hash === entryHash) {
-      return res.json(JSON.parse(cached.data));
+    if (cached && cached.entry_hash === entryHash && cacheData(req.userId, cached)) {
+      return res.json(cacheData(req.userId, cached));
     }
   }
 
   // Gather context
-  const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+  const portrait = require('../services/portraitStore').get(req.userId);
   const displayName = settingsService.getForUser('display_name', req.userId);
   let context = '';
   if (displayName) context += `Name: ${displayName}. `;
@@ -125,7 +135,7 @@ router.get('/insight', async (req, res) => {
 
     db.prepare(
       "INSERT OR REPLACE INTO home_cache (user_id, cache_key, data, entry_hash) VALUES (?, 'insight', ?, ?)"
-    ).run(req.userId, JSON.stringify(result), entryHash);
+    ).run(req.userId, cacheValue(req.userId, result), entryHash);
 
     res.json(result);
   } catch (err) {
@@ -309,7 +319,7 @@ router.get('/sky', (req, res) => {
   const cached = db.prepare(
     "SELECT data, entry_hash FROM home_cache WHERE user_id = ? AND cache_key = 'sky'"
   ).get(req.userId);
-  if (cached && cached.entry_hash === today) return res.json(JSON.parse(cached.data));
+  if (cached && cached.entry_hash === today && cacheData(req.userId, cached)) return res.json(cacheData(req.userId, cached));
 
   const now = new Date();
   const moon = sky.getMoonPhase(now);
@@ -325,7 +335,7 @@ router.get('/sky', (req, res) => {
 
   db.prepare(
     "INSERT OR REPLACE INTO home_cache (user_id, cache_key, data, entry_hash) VALUES (?, 'sky', ?, ?)"
-  ).run(req.userId, JSON.stringify(result), today);
+  ).run(req.userId, cacheValue(req.userId, result), today);
 
   res.json(result);
 });
@@ -348,7 +358,7 @@ router.get('/weather', async (req, res) => {
 
 // ── GET /api/home/portrait-snippet — short character summary for home ────────
 router.get('/portrait-snippet', async (req, res) => {
-  const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+  const portrait = require('../services/portraitStore').get(req.userId);
   if (!portrait) return res.json({ snippet: null });
 
   // Check cache
@@ -361,8 +371,8 @@ router.get('/portrait-snippet', async (req, res) => {
   // shipped — previously this prompt skipped sex/pronouns entirely so the LLM
   // defaulted to feminine for any user (including male users).
   const hash = `${portrait.updated_at || ''}:${lang}:v4`;
-  if (cached && cached.entry_hash === hash) {
-    return res.json(JSON.parse(cached.data));
+  if (cached && cached.entry_hash === hash && cacheData(req.userId, cached)) {
+    return res.json(cacheData(req.userId, cached));
   }
 
   // Build context from portrait
@@ -397,7 +407,7 @@ router.get('/portrait-snippet', async (req, res) => {
 
     db.prepare(
       "INSERT OR REPLACE INTO home_cache (user_id, cache_key, data, entry_hash) VALUES (?, 'portrait_snippet', ?, ?)"
-    ).run(req.userId, JSON.stringify(result), hash);
+    ).run(req.userId, cacheValue(req.userId, result), hash);
 
     res.json(result);
   } catch (err) {
@@ -497,7 +507,8 @@ router.get('/threads', (req, res) => {
     r.beads = beadStmt.all(req.userId, req.userId, req.userId, r.id).map((b) => ({
       id: b.id,
       type: b.type,
-      title: (b.title && String(b.title).trim()) || 'Untitled',
+      // Chat titles are encrypted; entry/note titles pass through unchanged.
+      title: (b.title && String(safeDecrypt(req.userId, b.title)).trim()) || 'Untitled',
       created_at: b.created_at,
     }));
   }

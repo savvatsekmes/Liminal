@@ -140,7 +140,7 @@ function collectCorpus(userId) {
   `).all(userId, CORPUS_LIMIT).map((r) => ({
     type: 'conversation',
     id: r.id,
-    title: r.title || 'Conversation',
+    title: safeDecrypt(userId, r.title) || 'Conversation',
     excerpt: excerpt(safeDecrypt(userId, r.first_message), 200),
     date: r.created_at,
     tags: parseTags(r.tags, r.auto_tags, r.tag ? [r.tag] : null),
@@ -830,7 +830,7 @@ function getHydratedNodes(threadId, userId) {
         node_id: r.id,
         type: 'conversation',
         id: s.id,
-        title: s.title || 'Conversation',
+        title: safeDecrypt(userId, s.title) || 'Conversation',
         excerpt: excerpt(safeDecrypt(userId, s.first_message), 200),
         date: s.created_at,
       };
@@ -921,7 +921,7 @@ function hydrateItem(type, id, userId) {
     return {
       type: 'conversation',
       id: r.id,
-      title: r.title || 'Conversation',
+      title: safeDecrypt(userId, r.title) || 'Conversation',
       excerpt: excerpt(safeDecrypt(userId, r.first_message), 200),
       date: r.created_at,
       tags: parseTags(r.tags, r.auto_tags, r.tag ? [r.tag] : null),
@@ -1138,7 +1138,7 @@ function collectOrphans(userId, limit = 80) {
   `).all(userId, limit).map((r) => ({
     type: 'conversation',
     id: r.id,
-    title: r.title || 'Conversation',
+    title: safeDecrypt(userId, r.title) || 'Conversation',
     excerpt: excerpt(safeDecrypt(userId, r.first_message), 200),
     date: r.created_at,
     tags: parseTags(r.tags, r.auto_tags, r.tag ? [r.tag] : null),

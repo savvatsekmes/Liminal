@@ -31,7 +31,7 @@ router.post('/', async (req, res) => {
   const text = entryText || entryBody;
 
   // Load portrait
-  const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+  const portrait = require('../services/portraitStore').get(req.userId);
 
   try {
     // 1. Build system prompt — single-archetype voice if requested, otherwise blended Auto
@@ -581,7 +581,7 @@ router.post('/block', async (req, res) => {
   const { entryText, archetype, blockTitle } = req.body;
   if (!entryText) return res.status(400).json({ error: 'entryText is required' });
 
-  const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+  const portrait = require('../services/portraitStore').get(req.userId);
   const summary = await memory.synthesizeMemory(req.userId);
   const isAuto = !archetype || archetype === 'Auto';
 

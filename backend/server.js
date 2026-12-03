@@ -155,6 +155,8 @@ app.get('/api/health', (req, res) => {
 // The librarian's index checks itself at every login and fills any gaps (a
 // fresh install builds it entirely), so it registers before anyone can log in.
 require('./services/librarianService');
+// Encrypts fields older versions kept as plain text, at each account's next login.
+require('./services/fieldBackfill');
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 app.listen(PORT, () => {

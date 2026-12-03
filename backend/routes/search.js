@@ -71,7 +71,7 @@ router.get('/', (req, res) => {
     seen.add(r.session_id);
     oracle.push({
       session_id: r.session_id,
-      title: r.session_title || 'Conversation',
+      title: safeDecrypt(userId, r.session_title) || 'Conversation',
       archetype: r.archetype,
       snippet: content,
       role: r.role,

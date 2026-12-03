@@ -78,7 +78,7 @@ router.post('/generate', async (req, res) => {
     const events = sky.getUpcomingEvents(now, 60);
 
     // Load portrait for personalisation
-    const portrait = db.prepare('SELECT * FROM portrait WHERE user_id = ?').get(req.userId);
+    const portrait = require('../services/portraitStore').get(req.userId);
     const displayName = require('../services/settingsService').getForUser('display_name', req.userId);
 
     let portraitContext = '';
