@@ -100,7 +100,29 @@ in use.
 ### On the LAN too, for devices without Tailscale
 
 Liminal can also serve HTTPS straight onto your LAN with a small Caddy
-container (the optional `lan-https` profile). Two ways to get a certificate:
+container (the optional `lan-https` profile). Three ways to get a certificate:
+
+**Simplest: a self-signed certificate on the LAN IP.** Nothing to set up on
+any device. Each browser warns once; click **Advanced → Proceed** and from
+then on the page counts as HTTPS, so dictation and the clipboard work.
+
+```
+# .env
+LAN_HTTPS_HOST=192.168.0.10
+LAN_HTTPS_BIND=192.168.0.10
+LAN_HTTPS_PORT=8085
+LAN_TLS=/certs/cert.pem /certs/key.pem
+LIMINAL_ALLOWED_HOSTS=...           # IP addresses are always allowed
+```
+```bash
+./make-self-signed-cert.sh 192.168.0.10     # valid 10 years
+docker compose --profile lan-https up -d
+```
+
+LAN devices open `https://192.168.0.10:8085`; away from home, use the
+Tailscale address. They're separate sites to the browser, so you sign in on
+each once. Fine for a household; for people you don't know, use one of the
+options below so nobody is taught to click past certificate warnings.
 
 **One address everywhere (Tailscale certificate).** Use the machine's
 Tailscale name on the LAN as well, so every device opens the same
@@ -139,7 +161,7 @@ like `liminal.home.arpa` and `LAN_TLS=internal`, point that name at the
 server in your router's DNS or each device's hosts file, and install Caddy's
 root certificate on each device (it's in `LIMINAL_DATA_DIR/caddy/pki`).
 
-Either way, add the name to `LIMINAL_ALLOWED_HOSTS`.
+With a name, add it to `LIMINAL_ALLOWED_HOSTS`.
 
 ### Why the host-name list
 

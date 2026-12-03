@@ -1,13 +1,17 @@
 # HTTPS for the LAN (optional "lan-https" profile in docker-compose.yml).
 #
-# LAN_HTTPS_HOST  the name people use, e.g. liminal.home.arpa or your
-#                 machine's Tailscale name (see docs/SERVER.md)
+# LAN_HTTPS_HOST  the address people use: the server's LAN IP (with a
+#                 self-signed certificate), or a name like liminal.home.arpa
+#                 or the machine's Tailscale name (see docs/SERVER.md)
 # LAN_TLS         either "internal" (Caddy makes its own certificate;
 #                 install its root certificate on each device) or the paths
 #                 of a certificate you provide: "/certs/cert.pem /certs/key.pem"
 {
 	admin off
 	auto_https disable_redirects
+	# Browsers send no server name when you connect to an IP address; use
+	# this site's certificate for those connections.
+	default_sni {$LAN_HTTPS_HOST}
 }
 
 https://{$LAN_HTTPS_HOST}:443 {
