@@ -58,15 +58,19 @@ export default function ServerPeople({ showToast }) {
   const [removing, setRemoving] = useState(null); // { id, username }
   const [confirmName, setConfirmName] = useState('');
   const [error, setError] = useState('');
+  const [backups, setBackups] = useState(null);
+  const [backingUp, setBackingUp] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [u, i] = await Promise.all([
+      const [u, i, b] = await Promise.all([
         apiFetch('/api/admin/users').then((r) => r.json()),
         apiFetch('/api/admin/invites').then((r) => r.json()),
+        apiFetch('/api/admin/backups').then((r) => r.json()).catch(() => null),
       ]);
       setUsers(u.users || []);
       setInvites(i.invites || []);
+      setBackups(b);
     } catch { setError(t('people.loadFailed')); }
   }, [t]);
   useEffect(() => { load(); }, [load]);
@@ -116,6 +120,13 @@ export default function ServerPeople({ showToast }) {
       setConfirmName('');
       load();
     } catch (err) { setError(err.message); }
+  }
+
+  async function backupNow() {
+    setBackingUp(true);
+    try { await call('/api/admin/backups/run', { method: 'POST' }); showToast?.(t('people.backupDone')); load(); }
+    catch (err) { setError(err.message); }
+    finally { setBackingUp(false); }
   }
 
   const openInvites = invites.filter((i) => i.status === 'open');
@@ -188,6 +199,33 @@ export default function ServerPeople({ showToast }) {
         )}
         {error && <div style={st.error} role="alert">{error}</div>}
       </div>
+
+      {backups && (
+        <div style={st.section}>
+          <div style={st.title}>{t('people.backupsTitle')}</div>
+          {backups.configured ? (
+            <>
+              <p style={st.hint}>
+                {t('people.backupsHint', { time: backups.time, keep: backups.keep })}
+                {' '}{backups.encrypted ? t('people.backupsEncrypted') : t('people.backupsNotEncrypted')}
+              </p>
+              <div style={st.row}>
+                <div style={st.name}>
+                  {backups.files[0]?.file || t('people.backupsNone')}
+                  <div style={st.meta}>
+                    {backups.lastError ? t('people.backupsFailed', { error: backups.lastError }) : t('people.backupsCount', { n: backups.files.length })}
+                  </div>
+                </div>
+                <button type="button" style={st.btn} disabled={backingUp || backups.running} onClick={backupNow}>
+                  {backingUp || backups.running ? t('settings.working') : t('people.backupNow')}
+                </button>
+              </div>
+            </>
+          ) : (
+            <p style={st.hint}>{t('people.backupsOff')}</p>
+          )}
+        </div>
+      )}
     </>
   );
 }

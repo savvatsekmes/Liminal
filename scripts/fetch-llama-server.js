@@ -11,6 +11,12 @@
 // CUDA version to match. Only llama-server and its libraries are kept.
 // macOS: the Metal build (Apple Silicon arm64) — same pinned llama.cpp build,
 // GPU acceleration via Metal is baked in (no CUDA/Vulkan variant to pick).
+// Linux x64 (the home-server Docker image): LLAMA_VARIANT picks the build —
+//   cuda   (default) NVIDIA, CUDA 12.8; the image's CUDA runtime supplies
+//          libcudart/cuBLAS, so the separate "cudart" bundle isn't needed
+//   vulkan NVIDIA, AMD or Intel through Vulkan
+//   cpu    no GPU
+// LLAMA_OUT_DIR overrides where it lands (default dist/llama_server).
 
 const fs = require('fs');
 const os = require('os');
@@ -20,6 +26,19 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 const BUILD = 'b11750';
+// Same layout for every Linux tarball: everything under llama-<build>/.
+// Keep the server, its shared libraries (ggml backends and libmtmd for photo
+// description are dlopen'd) and the licence.
+const linuxAsset = (file, sha256) => ({
+  file, sha256, strip: 1,
+  keep: (f) => f === 'llama-server' || /\.so(\.|$)/.test(f) || f.startsWith('LICENSE'),
+});
+const LINUX = {
+  cuda: linuxAsset(`llama-${BUILD}-bin-ubuntu-cuda-12.8-x64.tar.gz`, 'e876cc69e563bacc138d25e7ea85bd3c3e68c3d02bab3e2ebebbbeb524bcde56'),
+  vulkan: linuxAsset(`llama-${BUILD}-bin-ubuntu-vulkan-x64.tar.gz`, '3ffbd42f5c376b2e7c9934ec2d10f835b6bbfea6a19ff4339cf6807d555f80a9'),
+  cpu: linuxAsset(`llama-${BUILD}-bin-ubuntu-x64.tar.gz`, '152e33221c9c9d37816a8ee9943f8d87339199197c80cb692559c9756b2027d8'),
+};
+
 const ASSETS = {
   win32: {
     file: `llama-${BUILD}-bin-win-vulkan-x64.zip`,
@@ -45,7 +64,7 @@ const ASSETS = {
 const LICENSE_URL = `https://raw.githubusercontent.com/ggml-org/llama.cpp/${BUILD}/LICENSE`;
 
 const root = path.resolve(__dirname, '..');
-const outDir = path.join(root, 'dist', 'llama_server');
+const outDir = process.env.LLAMA_OUT_DIR ? path.resolve(process.env.LLAMA_OUT_DIR) : path.join(root, 'dist', 'llama_server');
 
 function download(url, dest) {
   return new Promise((resolve, reject) => {
@@ -64,7 +83,13 @@ function download(url, dest) {
 }
 
 async function main() {
-  const asset = ASSETS[process.platform];
+  let asset = ASSETS[process.platform];
+  if (process.platform === 'linux') {
+    if (process.arch !== 'x64') throw new Error(`No pinned llama-server build for linux-${process.arch} yet.`);
+    const variant = process.env.LLAMA_VARIANT || 'cuda';
+    asset = LINUX[variant];
+    if (!asset) throw new Error(`LLAMA_VARIANT must be one of: ${Object.keys(LINUX).join(', ')}`);
+  }
   if (!asset) throw new Error(`No pinned llama-server build for ${process.platform} yet.`);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'llama-server-'));

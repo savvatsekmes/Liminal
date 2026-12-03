@@ -97,4 +97,17 @@ router.delete('/invites/:id', (req, res) => {
   res.json({ success: r.changes > 0 });
 });
 
+// ── Server backups ───────────────────────────────────────────────────────────
+router.get('/backups', (req, res) => {
+  res.json(require('../services/serverBackup').info());
+});
+
+router.post('/backups/run', async (req, res) => {
+  try {
+    res.json(await require('../services/serverBackup').backupNow());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 module.exports = router;
