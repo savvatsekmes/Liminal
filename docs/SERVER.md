@@ -143,8 +143,11 @@ you see **"Unrecognised host"**, add the name you used to the list.
 serves Liminal and your other apps. Set `OLLAMA_URL` in `.env` (the default,
 `http://host.docker.internal:11434`, means "Ollama on this machine"). If
 Ollama runs in another container, publish its port on the host or put both
-on one Docker network. The admin picks the model in **Settings → Language
-Model**; it's one setting for everyone.
+on one Docker network. `OLLAMA_MODEL` is the model everyone starts with and
+`VISION_MODEL` the one that describes photos (a model that does both, like
+Qwen 3.5+ or Gemma 3, avoids loading a second one). Each person can pick
+another model Ollama has in **Settings → Language Model**; only the admin can
+pull new ones.
 
 **Built-in engine.** Liminal ships llama.cpp's `llama-server` (pinned build
 b11750, CUDA 12.8). The admin downloads a model in **Settings → Language

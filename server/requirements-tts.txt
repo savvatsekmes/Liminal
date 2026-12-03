@@ -25,3 +25,6 @@ uvicorn
 python-multipart
 soundfile
 faster-whisper
+# PyAV 19 dropped the metadata_errors argument that faster-whisper 1.2.1
+# passes when decoding audio ("open() got an unexpected keyword argument").
+av==15.1.0
