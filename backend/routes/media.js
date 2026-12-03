@@ -8,6 +8,8 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const { DATA_DIR } = require('../paths');
+const { SERVER_MODE } = require('../serverMode');
+const { mediaUserId } = require('../middleware/auth');
 
 const MEDIA_ROOT = path.join(DATA_DIR, 'journal-media');
 if (!fs.existsSync(MEDIA_ROOT)) fs.mkdirSync(MEDIA_ROOT, { recursive: true });
@@ -22,7 +24,23 @@ router.use((req, res, next) => {
   });
   next();
 });
-router.use(express.static(MEDIA_ROOT, { fallthrough: false, maxAge: '30d' }));
+// Home server: a file is only served to the person whose entry it belongs to,
+// identified by the media cookie set at sign-in (<img> can't send the token).
+// Anything else gets the same 404 as a missing file.
+if (SERVER_MODE) {
+  router.use((req, res, next) => {
+    const uid = mediaUserId(req);
+    const entryId = Number(String(req.path).split('/')[1]);
+    const owner = Number.isInteger(entryId)
+      ? require('../database').prepare('SELECT user_id FROM entries WHERE id = ?').get(entryId)?.user_id
+      : null;
+    if (!uid || owner !== uid) return res.status(404).json({ error: 'Not found' });
+    // Private to one person: browsers may keep it, shared caches must not.
+    res.set('Cache-Control', 'private, max-age=3600');
+    next();
+  });
+}
+router.use(express.static(MEDIA_ROOT, { fallthrough: false, maxAge: SERVER_MODE ? 0 : '30d', cacheControl: !SERVER_MODE }));
 
 module.exports = router;
 module.exports.MEDIA_ROOT = MEDIA_ROOT;

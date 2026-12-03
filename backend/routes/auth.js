@@ -15,6 +15,35 @@ const yubikeyCrypto = require('../services/yubikeyCrypto');
 const yubikeyNative = require('../services/yubikeyNative');
 const { migrateLegacyUserRows } = require('../services/legacyRowMigration');
 const lockout = require('../services/lockout');
+const serverMode = require('../serverMode');
+const crypto = require('crypto');
+
+// Home-server mode: every response that hands out a session token also sets
+// the media cookie, so <img> tags can load that person's photos and avatar.
+if (serverMode.SERVER_MODE) {
+  router.use((req, res, next) => {
+    const json = res.json.bind(res);
+    res.json = (body) => {
+      if (body && typeof body.token === 'string') {
+        try { authMiddleware.setMediaCookie(req, res, jwt.decode(body.token).userId); } catch {}
+      }
+      return json(body);
+    };
+    next();
+  });
+}
+
+// Invite links carry a random token; only its SHA-256 is stored.
+function hashInvite(token) {
+  return crypto.createHash('sha256').update(String(token || '')).digest('hex');
+}
+function findUsableInvite(token) {
+  if (!token || typeof token !== 'string' || token.length > 200) return null;
+  return db.prepare(`
+    SELECT id FROM invites
+    WHERE token_hash = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+  `).get(hashInvite(token)) || null;
+}
 
 // Localised "you're locked out" message — caller can override.
 function lockoutErrorPayload(state) {
@@ -59,7 +88,27 @@ const KEY_FIELDS = `password_salt, recovery_salt, user_key_by_password, user_key
 // Returns whether any users exist (for first-launch detection)
 router.get('/status', (req, res) => {
   const count = db.prepare('SELECT COUNT(*) as n FROM users').get().n;
-  res.json({ hasUsers: count > 0 });
+  res.json({
+    hasUsers: count > 0,
+    serverMode: serverMode.SERVER_MODE,
+    // On a home server, only the very first account may sign up freely; the
+    // rest need an invite link from the admin.
+    signupOpen: !serverMode.SERVER_MODE || count === 0,
+  });
+});
+
+// ── GET /api/auth/invite/:token ─────────────────────────────────────────────
+// Lets the sign-up screen say up front whether an invite link still works.
+router.get('/invite/:token', (req, res) => {
+  res.json({ valid: !!findUsableInvite(req.params.token) });
+});
+
+// ── POST /api/auth/logout ───────────────────────────────────────────────────
+// Clears the media cookie. The journal key stays loaded for the person's
+// other devices; it goes when the server restarts.
+router.post('/logout', (req, res) => {
+  authMiddleware.clearMediaCookie(res);
+  res.json({ success: true });
 });
 
 // ── POST /api/auth/register ──────────────────────────────────────────────────
@@ -72,22 +121,54 @@ router.post('/register', async (req, res) => {
   const existing = db.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE').get(username.trim());
   if (existing) return res.status(409).json({ error: 'Username already taken' });
 
+  // Home server: sign-up is closed once the first (admin) account exists;
+  // after that a single-use invite link is needed. Everyone still picks their
+  // own password, so nobody else — the admin included — can open their journal.
+  const inviteToken = req.body.invite;
+  if (serverMode.SERVER_MODE) {
+    const users = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+    if (users > 0 && !findUsableInvite(inviteToken)) {
+      return res.status(403).json({ error: 'Sign-up needs an invite link from the person who runs this server.', invite_required: true });
+    }
+  }
+
   const hash = await bcrypt.hash(password, SALT_ROUNDS);
   const { userKey, recoveryKey, fields } = userCrypto.createKeySlots(password);
 
-  const result = db.prepare(`
-    INSERT INTO users (
-      username, password_hash, terms_accepted_at,
-      password_salt, recovery_salt,
-      user_key_by_password, user_key_by_recovery, recovery_key_by_password,
-      encryption_version
-    ) VALUES (?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, 1)
-  `).run(
-    username.trim(), hash,
-    fields.password_salt, fields.recovery_salt,
-    fields.user_key_by_password, fields.user_key_by_recovery, fields.recovery_key_by_password,
-  );
-  const userId = result.lastInsertRowid;
+  let userId;
+  try {
+    userId = db.transaction(() => {
+      // Re-checked inside the transaction: two people can't both use one invite,
+      // and two first sign-ups can't both become admin.
+      const users = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+      let invite = null;
+      if (serverMode.SERVER_MODE && users > 0) {
+        invite = findUsableInvite(inviteToken);
+        if (!invite) throw Object.assign(new Error('This invite link has already been used or has expired.'), { status: 403 });
+      }
+      const result = db.prepare(`
+        INSERT INTO users (
+          username, password_hash, terms_accepted_at,
+          password_salt, recovery_salt,
+          user_key_by_password, user_key_by_recovery, recovery_key_by_password,
+          encryption_version, is_admin
+        ) VALUES (?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, 1, ?)
+      `).run(
+        username.trim(), hash,
+        fields.password_salt, fields.recovery_salt,
+        fields.user_key_by_password, fields.user_key_by_recovery, fields.recovery_key_by_password,
+        serverMode.SERVER_MODE && users === 0 ? 1 : 0,
+      );
+      if (invite) {
+        db.prepare('UPDATE invites SET used_at = CURRENT_TIMESTAMP, used_by = ? WHERE id = ?').run(result.lastInsertRowid, invite.id);
+      }
+      return result.lastInsertRowid;
+    })();
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message, invite_required: true });
+    if (/UNIQUE/.test(err.message)) return res.status(409).json({ error: 'Username already taken' });
+    throw err;
+  }
 
   rowCrypto.setUserKey(userId, userKey);
   db.prepare('INSERT INTO portrait (user_id) VALUES (?)').run(userId);
@@ -481,7 +562,7 @@ router.post('/recovery-key/regenerate', requireAuth, async (req, res) => {
 
 // ── GET /api/auth/me ─────────────────────────────────────────────────────────
 router.get('/me', requireAuth, (req, res) => {
-  const user = db.prepare('SELECT username, onboarding_complete, avatar_path, layout_preference, quiz_completed, tutorials_seen FROM users WHERE id = ?').get(req.userId);
+  const user = db.prepare('SELECT username, onboarding_complete, avatar_path, layout_preference, quiz_completed, tutorials_seen, is_admin FROM users WHERE id = ?').get(req.userId);
   if (!user) return res.status(404).json({ error: 'User not found' });
   let tutorialsSeen = [];
   try { const parsed = JSON.parse(user.tutorials_seen || '[]'); if (Array.isArray(parsed)) tutorialsSeen = parsed; } catch {}
@@ -494,6 +575,8 @@ router.get('/me', requireAuth, (req, res) => {
     quiz_completed: !!user.quiz_completed,
     tutorials_seen: tutorialsSeen,
     key_loaded: rowCrypto.hasUserKey(req.userId),
+    server_mode: serverMode.SERVER_MODE,
+    is_admin: serverMode.SERVER_MODE && !!user.is_admin,
   });
 });
 
@@ -507,6 +590,10 @@ router.post('/avatar', requireAuth, avatarUpload.single('avatar'), (req, res) =>
 
 // ── GET /api/auth/avatar/:userId ────────────────────────────────────────────
 router.get('/avatar/:userId', (req, res) => {
+  // Home server: only your own avatar, by the media cookie set at sign-in.
+  if (serverMode.SERVER_MODE && authMiddleware.mediaUserId(req) !== Number(req.params.userId)) {
+    return res.status(404).json({ error: 'No avatar' });
+  }
   const user = db.prepare('SELECT avatar_path FROM users WHERE id = ?').get(req.params.userId);
   if (!user?.avatar_path) return res.status(404).json({ error: 'No avatar' });
   const type = AVATAR_TYPE_BY_EXT[path.extname(user.avatar_path).toLowerCase()];
@@ -601,7 +688,13 @@ function wipeUserData(uid) {
   db.prepare('DELETE FROM threads WHERE user_id = ?').run(uid);
   // Per-user scoped settings live as `key::userId` (see settingsService).
   db.prepare("DELETE FROM settings WHERE key LIKE ?").run(`%::${uid}`);
+  try { db.prepare('DELETE FROM user_migrations WHERE user_id = ?').run(uid); } catch { /* table not created yet */ }
   db.prepare('DELETE FROM users WHERE id = ?').run(uid);
+  // A home server always keeps an admin: if the last one left, the oldest
+  // remaining account takes over.
+  if (serverMode.SERVER_MODE && !db.prepare('SELECT 1 FROM users WHERE is_admin = 1').get()) {
+    db.prepare('UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users)').run();
+  }
 
   rowCrypto.clearUserKey(uid);
 
@@ -700,3 +793,4 @@ router.get('/lockout/:username', (req, res) => {
 });
 
 module.exports = router;
+module.exports.wipeUserData = wipeUserData;

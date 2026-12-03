@@ -621,4 +621,27 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_thread_nodes_content ON thread_nodes(content_type, content_id);
 `);
 
+// Home-server mode: the first account is the admin, and later accounts join
+// by single-use invite links the admin makes (see routes/admin.js). Only the
+// token's SHA-256 is stored. Unused on the desktop app.
+addColumnSafe('users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS invites (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash  TEXT    NOT NULL UNIQUE,
+    note        TEXT    NOT NULL DEFAULT '',
+    created_by  INTEGER,
+    created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+    expires_at  DATETIME NOT NULL,
+    used_at     DATETIME,
+    used_by     INTEGER
+  );
+`);
+if (require('./serverMode').SERVER_MODE) {
+  // A data folder brought over from the desktop app has no admin yet: the
+  // oldest account becomes it.
+  const hasAdmin = db.prepare('SELECT 1 FROM users WHERE is_admin = 1').get();
+  if (!hasAdmin) db.prepare('UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users)').run();
+}
+
 module.exports = db;

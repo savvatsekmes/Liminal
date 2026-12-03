@@ -116,6 +116,7 @@ timedRoute('/api/threads',  './routes/threads');
 timedRoute('/api/search',   './routes/search');
 timedRoute('/api/media',    './routes/media');
 timedRoute('/api/debuglog', './routes/debuglog');
+if (serverMode.SERVER_MODE) timedRoute('/api/admin', './routes/admin');
 lap('all routes loaded');
 
 // ── Production: serve built frontend SPA from same origin (no CORS needed) ──
