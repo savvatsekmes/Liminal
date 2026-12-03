@@ -1,8 +1,12 @@
 # Installing Liminal
 
-A turnkey installer for Windows, macOS (Apple Silicon), and Linux. After install,
-launch Liminal from your Applications / Start Menu / app launcher — no terminals,
-no Node, no Python required.
+A turnkey installer for Windows and macOS (Apple Silicon). After install,
+launch Liminal from your Applications / Start Menu — no terminals, no Node, no
+Python required.
+
+> **Linux:** there's no desktop app for Linux. Instead, Liminal runs as a
+> **home server** (Docker) that everyone in the house uses from a browser —
+> see [docs/SERVER.md](docs/SERVER.md).
 
 > Looking to **develop** Liminal instead of just running it? See the
 > "Developer setup" section in [README.md](README.md).
@@ -15,7 +19,7 @@ no Node, no Python required.
 |---|---|---|
 | **Windows** | 10 (1809+) or 11, x64 | NVIDIA GPU with recent driver recommended for fast TTS |
 | **macOS** | 12 Monterey or newer, **Apple Silicon** (M1/M2/M3/M4) | Intel Macs run but TTS falls back to CPU and is slow |
-| **Linux** | Ubuntu 22.04+ / Fedora 38+ / Debian 12+, x64 | NVIDIA GPU + recent CUDA-capable driver recommended |
+| **Linux** | Home server only (Docker) | See [docs/SERVER.md](docs/SERVER.md) |
 
 Disk: ~2 GB for the app + ~1 GB on first launch when the TTS model downloads.
 
@@ -62,10 +66,8 @@ will work once the first release is published).
 
 ### Linux
 
-- **AppImage:** download `Liminal-X.Y.Z.AppImage`, run `chmod +x` on it,
-  then double-click or run from a terminal.
-- **Debian/Ubuntu:** download `liminal_X.Y.Z_amd64.deb`, then
-  `sudo dpkg -i liminal_*.deb`.
+No installer: run Liminal as a home server with Docker Compose and use it from
+a browser. See [docs/SERVER.md](docs/SERVER.md).
 
 ---
 
@@ -85,7 +87,7 @@ will work once the first release is published).
 Liminal's TTS engine (Chatterbox) runs much faster on a GPU than on CPU.
 Detection is automatic and platform-specific:
 
-### Windows / Linux (NVIDIA)
+### Windows (NVIDIA)
 
 - The app calls `nvidia-smi` to enumerate CUDA GPUs and lists them in
   **Settings → Voice → GPU**.
@@ -123,7 +125,7 @@ Everything stays on your machine — no cloud, no sync.
 |---|---|
 | Windows | `%APPDATA%\Liminal\` (e.g. `C:\Users\You\AppData\Roaming\Liminal\`) |
 | macOS | `~/Library/Application Support/Liminal/` |
-| Linux | `~/.config/Liminal/` |
+| Linux (home server) | the `LIMINAL_DATA_DIR` you chose, see [docs/SERVER.md](docs/SERVER.md) |
 
 This directory contains:
 
@@ -170,8 +172,7 @@ This directory contains:
 |---|---|
 | Windows | Settings → Apps → Liminal → Uninstall (or use the Start Menu shortcut's "Uninstall") |
 | macOS | Drag **Liminal** from Applications to the Trash |
-| Linux (AppImage) | Delete the `.AppImage` file |
-| Linux (deb) | `sudo apt remove liminal` |
+| Linux (home server) | `docker compose down` in `server/`, then delete the images |
 
 Uninstalling does **not** delete your data. To remove everything, also delete
 the data directory listed in the table above.

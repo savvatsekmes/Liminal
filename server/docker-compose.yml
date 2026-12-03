@@ -1,0 +1,90 @@
+# Liminal home server.
+#
+#   cd server && cp .env.example .env   (or run ./install.sh, which does it all)
+#   docker compose up -d --build
+#
+# Two containers:
+#   liminal  the app (web + API + built-in AI engine), the only one with a port,
+#            bound to LIMINAL_BIND (127.0.0.1 by default: put tailscale serve
+#            or Caddy in front for HTTPS — see docs/SERVER.md)
+#   tts      Liminal's own Chatterbox + Whisper server. No published port: only
+#            the liminal container reaches it, over the "tts" network.
+#
+# Everything that grows (database, models, voices, caches) lives under
+# LIMINAL_DATA_DIR, so rebuilding or updating never re-downloads it.
+
+name: liminal
+
+services:
+  liminal:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+      args:
+        LLAMA_VARIANT: ${LLAMA_VARIANT:-cuda}
+    image: liminal-server:local
+    restart: unless-stopped
+    user: "${LIMINAL_UID:-1000}:${LIMINAL_GID:-1000}"
+    ports:
+      - "${LIMINAL_BIND:-127.0.0.1}:${LIMINAL_PORT:-8084}:3001"
+    environment:
+      LIMINAL_ALLOWED_HOSTS: ${LIMINAL_ALLOWED_HOSTS:-}
+      LIMINAL_TRUST_PROXY: ${LIMINAL_TRUST_PROXY:-1}
+      LIMINAL_JWT_SECRET: ${LIMINAL_JWT_SECRET:?run install.sh or set LIMINAL_JWT_SECRET in .env}
+      LIMINAL_TTS_URL: http://tts:8100
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      LIMINAL_BACKUP_DIR: /backups
+      LIMINAL_BACKUP_TIME: ${LIMINAL_BACKUP_TIME:-03:30}
+      LIMINAL_BACKUP_KEEP: ${LIMINAL_BACKUP_KEEP:-14}
+      LIMINAL_BACKUP_PASSPHRASE: ${LIMINAL_BACKUP_PASSPHRASE:-}
+      PERSONAL_PROVIDERS_ENABLED: "false"
+      TZ: ${TZ:-UTC}
+      # The built-in AI engine's GPU (only used if someone picks the built-in
+      # engine instead of Ollama).
+      NVIDIA_VISIBLE_DEVICES: ${LLM_GPU:-all}
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    runtime: nvidia
+    volumes:
+      - ${LIMINAL_DATA_DIR:?set LIMINAL_DATA_DIR in .env}/app:/data
+      - ${LIMINAL_BACKUP_DIR:?set LIMINAL_BACKUP_DIR in .env}:/backups
+    extra_hosts:
+      # Reach an Ollama running on this machine (outside Docker or published).
+      - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - tts
+    depends_on:
+      - tts
+
+  tts:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile.tts
+    image: liminal-tts:local
+    restart: unless-stopped
+    user: "${LIMINAL_UID:-1000}:${LIMINAL_GID:-1000}"
+    # No ports: never published.
+    environment:
+      NVIDIA_VISIBLE_DEVICES: ${TTS_GPU:-0}
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+      # Give cached GPU memory back after 5 idle seconds; optionally unload the
+      # models entirely after a longer quiet spell (0 = keep them loaded).
+      TTS_RELEASE_IDLE_S: ${TTS_RELEASE_IDLE_S:-5}
+      TTS_UNLOAD_IDLE_MIN: ${TTS_UNLOAD_IDLE_MIN:-0}
+      TTS_MODEL: ${TTS_MODEL:-turbo}
+      LIMINAL_WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      TZ: ${TZ:-UTC}
+    runtime: nvidia
+    volumes:
+      # Voices are seeded into the app's data folder; TTS only reads them.
+      - ${LIMINAL_DATA_DIR}/app/voices:/voices:ro
+      # Chatterbox (~1 GB per model) and Whisper weights, kept across updates.
+      - ${LIMINAL_DATA_DIR}/tts-cache:/cache
+    networks:
+      # Its own network: the liminal container is the only other member. It
+      # also gives the first run internet access to download the model weights.
+      - tts
+
+networks:
+  tts: {}

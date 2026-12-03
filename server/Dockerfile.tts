@@ -1,0 +1,49 @@
+# Liminal's own TTS server (Chatterbox 0.1.7, 23 languages) with Whisper
+# dictation, for the home server. Built by server/docker-compose.yml with the
+# repository root as context.
+#
+# torch 2.7.1+cu128 covers every NVIDIA GPU from the 20-series to the
+# 50-series (sm_75 to sm_120). It brings its own CUDA libraries, so a small
+# CUDA base image is enough; Whisper (CTranslate2) uses the same libraries.
+# Models download on first use into /cache (a volume), never into the image.
+
+FROM nvidia/cuda:12.8.1-base-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONUNBUFFERED=1
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 python3-venv ffmpeg libsndfile1 ca-certificates curl tini \
+ && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
+
+# 1. torch first, from the CUDA 12.8 index.
+RUN pip install torch==2.7.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+# 2. Everything else, never letting pip move torch.
+COPY server/requirements-tts.txt /tmp/requirements-tts.txt
+RUN printf 'torch==2.7.1\ntorchaudio==2.7.1\n' > /tmp/constraints.txt \
+ && pip install -c /tmp/constraints.txt -r /tmp/requirements-tts.txt \
+ && pip install --no-deps chatterbox-tts==0.1.7 \
+ && python -c "import torch; assert torch.__version__.startswith('2.7.1') and torch.version.cuda.startswith('12.8'), torch.__version__"
+
+# Whisper (CTranslate2) finds cuBLAS and cuDNN in the pip CUDA packages.
+ENV LD_LIBRARY_PATH=/opt/venv/lib/python3.12/site-packages/nvidia/cublas/lib:/opt/venv/lib/python3.12/site-packages/nvidia/cudnn/lib
+
+COPY tts_server.py /app/tts_server.py
+WORKDIR /app
+
+ENV TTS_HOST=0.0.0.0 \
+    TTS_PORT=8100 \
+    VOICES_DIR=/voices \
+    LIMINAL_USER_DATA=/app/no-database \
+    HF_HOME=/cache/huggingface \
+    XDG_CACHE_HOME=/cache \
+    HOME=/tmp
+
+EXPOSE 8100
+HEALTHCHECK --interval=30s --timeout=5s --start-period=600s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8100/v1/models || exit 1
+ENTRYPOINT ["tini", "--"]
+CMD ["python", "tts_server.py"]

@@ -4,9 +4,11 @@ A mirror for life.
 
 ---
 
-> **Just want to use Liminal?** Grab a prebuilt installer for Windows, macOS
-> (Apple Silicon), or Linux — see [INSTALL.md](INSTALL.md). The rest of this
-> README covers the **developer setup** for working on Liminal from source.
+> **Just want to use Liminal?** Grab a prebuilt installer for Windows or macOS
+> (Apple Silicon) — see [INSTALL.md](INSTALL.md). On Linux, run it as a
+> **home server** for your household — see [docs/SERVER.md](docs/SERVER.md).
+> The rest of this README covers the **developer setup** for working on
+> Liminal from source.
 
 ---
 
