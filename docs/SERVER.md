@@ -82,10 +82,10 @@ this reason.
 If the server is on your tailnet:
 
 ```bash
-sudo tailscale serve --bg --https=8445 http://127.0.0.1:8084
+sudo tailscale serve --bg --https=8085 http://127.0.0.1:8084
 ```
 
-Then open `https://<machine>.<tailnet>.ts.net:8445` on any device on your
+Then open `https://<machine>.<tailnet>.ts.net:8085` on any device on your
 tailnet. Tailscale provides the certificate. Add that name to `.env` so
 Liminal accepts it, then `docker compose up -d`:
 
@@ -97,24 +97,49 @@ Any free port works. If you already serve something else on 443, don't
 replace it: pick another port as above. `tailscale serve status` shows what's
 in use.
 
-### On the LAN without Tailscale: Caddy
+### On the LAN too, for devices without Tailscale
 
-[Caddy](https://caddyserver.com) on the same box, with its own local
-certificate authority:
+Liminal can also serve HTTPS straight onto your LAN with a small Caddy
+container (the optional `lan-https` profile). Two ways to get a certificate:
 
-```
-# /etc/caddy/Caddyfile
-liminal.home.arpa {
-    tls internal
-    reverse_proxy 127.0.0.1:8084
-}
-```
+**One address everywhere (Tailscale certificate).** Use the machine's
+Tailscale name on the LAN as well, so every device opens the same
+`https://<machine>.<tailnet>.ts.net:8085` and the browser trusts it with
+nothing installed:
 
-Point `liminal.home.arpa` at the server in your router's DNS (or each
-device's hosts file), add `LIMINAL_ALLOWED_HOSTS=liminal.home.arpa`, and
-install Caddy's root certificate on each device (`caddy trust` prints where
-it is). If you have a real domain, Caddy can use a DNS challenge instead and
-no device needs a certificate installed.
+1. In `.env`:
+   ```
+   LAN_HTTPS_HOST=<machine>.<tailnet>.ts.net
+   LAN_HTTPS_PORT=8085
+   LAN_HTTPS_BIND=<this machine's LAN IP>
+   LAN_TLS=/certs/cert.pem /certs/key.pem
+   ```
+2. Fetch the certificate, start Caddy, and serve the same port on Tailscale:
+   ```bash
+   ./renew-tailscale-cert.sh
+   docker compose --profile lan-https up -d
+   sudo tailscale serve --bg --https=8085 http://127.0.0.1:8084
+   ```
+3. On each LAN device that isn't on Tailscale, point the name at the server's
+   LAN address in its hosts file (`/etc/hosts`, or
+   `C:\Windows\System32\drivers\etc\hosts` on Windows, as administrator):
+   ```
+   192.168.0.10  <machine>.<tailnet>.ts.net
+   ```
+4. Tailscale certificates last 90 days. Renew weekly from cron:
+   ```
+   17 4 * * 1  /path/to/Liminal/server/renew-tailscale-cert.sh
+   ```
+
+Devices on Tailscale reach Tailscale's copy of the port; LAN devices reach
+Caddy's. Bind Caddy to the LAN address (not `0.0.0.0`) so the two don't clash.
+
+**A LAN-only name (Caddy's own certificate).** Set `LAN_HTTPS_HOST` to a name
+like `liminal.home.arpa` and `LAN_TLS=internal`, point that name at the
+server in your router's DNS or each device's hosts file, and install Caddy's
+root certificate on each device (it's in `LIMINAL_DATA_DIR/caddy/pki`).
+
+Either way, add the name to `LIMINAL_ALLOWED_HOSTS`.
 
 ### Why the host-name list
 

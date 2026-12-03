@@ -90,5 +90,26 @@ services:
       # also gives the first run internet access to download the model weights.
       - tts
 
+  # Optional HTTPS on the LAN, for devices that aren't on Tailscale:
+  #   docker compose --profile lan-https up -d
+  # Settings: LAN_HTTPS_* and LAN_TLS in .env; see docs/SERVER.md.
+  https:
+    image: caddy:2.8.4
+    profiles: ["lan-https"]
+    restart: unless-stopped
+    ports:
+      - "${LAN_HTTPS_BIND:-0.0.0.0}:${LAN_HTTPS_PORT:-8085}:443"
+    environment:
+      LAN_HTTPS_HOST: ${LAN_HTTPS_HOST:-}
+      LAN_TLS: ${LAN_TLS:-internal}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${LIMINAL_DATA_DIR}/certs:/certs:ro
+      - ${LIMINAL_DATA_DIR}/caddy:/data
+    networks:
+      - default
+    depends_on:
+      - liminal
+
 networks:
   tts: {}

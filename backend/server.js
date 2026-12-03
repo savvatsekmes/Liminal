@@ -36,7 +36,9 @@ const DEV_ORIGINS = ['http://localhost:3000', 'http://127.0.0.1:3000'];
 //    the app was opened at (or the dev server) is refused.
 const os = require('os');
 const serverMode = require('./serverMode');
-if (serverMode.TRUST_PROXY) app.set('trust proxy', 'loopback');
+// Behind tailscale serve (loopback) or the LAN Caddy container (a private
+// Docker address): trust their X-Forwarded-Proto so links say https.
+if (serverMode.TRUST_PROXY) app.set('trust proxy', ['loopback', 'uniquelocal']);
 const OWN_NAMES = new Set(['localhost', os.hostname().toLowerCase(), `${os.hostname().toLowerCase()}.local`]);
 // Extra names (e.g. a Tailscale liminal.<tailnet>.ts.net) come from
 // LIMINAL_ALLOWED_HOSTS — named one by one, so the rebinding guard stays.

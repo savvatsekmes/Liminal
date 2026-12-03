@@ -1,0 +1,16 @@
+# HTTPS for the LAN (optional "lan-https" profile in docker-compose.yml).
+#
+# LAN_HTTPS_HOST  the name people use, e.g. liminal.home.arpa or your
+#                 machine's Tailscale name (see docs/SERVER.md)
+# LAN_TLS         either "internal" (Caddy makes its own certificate;
+#                 install its root certificate on each device) or the paths
+#                 of a certificate you provide: "/certs/cert.pem /certs/key.pem"
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://{$LAN_HTTPS_HOST}:443 {
+	tls {$LAN_TLS}
+	reverse_proxy liminal:3001
+}

@@ -105,6 +105,6 @@ echo "  The voice server downloads its models (~1-2 GB) on first start. Follow i
 echo "    docker compose logs -f tts"
 echo
 echo "  Next: give it HTTPS so phones and laptops can use the microphone. With Tailscale:"
-echo "    sudo tailscale serve --bg --https=8445 http://127.0.0.1:${PORT}"
-echo "  then open https://<this-machine>.<tailnet>.ts.net:8445 and create the first account"
+echo "    sudo tailscale serve --bg --https=8085 http://127.0.0.1:${PORT}"
+echo "  then open https://<this-machine>.<tailnet>.ts.net:8085 and create the first account"
 echo "  (it becomes the admin). Full guide: docs/SERVER.md"
