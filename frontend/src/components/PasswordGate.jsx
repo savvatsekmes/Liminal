@@ -256,8 +256,20 @@ const s = {
   },
 };
 
+// Home-server invite links look like https://server/?invite=<token>.
+function inviteFromUrl() {
+  try { return new URLSearchParams(window.location.search).get('invite') || ''; } catch { return ''; }
+}
+
 export default function PasswordGate({ onSuccess }) {
-  const [view, setView] = useState('login'); // 'login' | 'register' | 'recover' | 'recovery-reveal' | 'wipe'
+  const [invite] = useState(inviteFromUrl);
+  const [view, setView] = useState(invite ? 'register' : 'login'); // 'login' | 'register' | 'recover' | 'recovery-reveal' | 'wipe'
+  // { hasUsers, serverMode, signupOpen } — on a home server, sign-up closes
+  // after the first account and needs an invite link from then on.
+  const [authStatus, setAuthStatus] = useState(null);
+  useEffect(() => {
+    fetch('/api/auth/status').then((r) => r.json()).then(setAuthStatus).catch(() => {});
+  }, []);
   // Pending context held while we pause on the recovery-key reveal screen
   // between a successful auth call and handing off to the app. The token is
   // already stored; we just delay calling onSuccess until the user confirms
@@ -266,6 +278,10 @@ export default function PasswordGate({ onSuccess }) {
 
   function finishAuth(token, username, onboardingComplete, password, recoveryKey, isNewAccount = false) {
     setStoredToken(token);
+    // An invite link is single-use: drop it from the address bar once used.
+    if (invite) {
+      try { window.history.replaceState(null, '', window.location.pathname); } catch {}
+    }
     // Remember the username so the login screen pre-fills it next launch — a
     // returning user who half-remembers their name (or its casing) is no longer
     // funneled into creating a duplicate account.
@@ -294,7 +310,7 @@ export default function PasswordGate({ onSuccess }) {
   }
 
   if (view === 'register') {
-    return <RegisterForm onSuccess={finishAuth} onBack={() => setView('login')} />;
+    return <RegisterForm onSuccess={finishAuth} onBack={() => setView('login')} invite={invite} authStatus={authStatus} />;
   }
 
   if (view === 'recover') {
@@ -316,6 +332,7 @@ export default function PasswordGate({ onSuccess }) {
       onSuccess={finishAuth}
       onRegister={() => setView('register')}
       onForgot={() => setView('recover')}
+      signupOpen={authStatus?.signupOpen !== false}
     />
   );
 }
@@ -531,7 +548,7 @@ function YubikeyLoginStep({ step, password, onSuccess, onCancel }) {
 
 // ── Login ─────────────────────────────────────────────────────────────────────
 
-function LoginForm({ onSuccess, onRegister, onForgot }) {
+function LoginForm({ onSuccess, onRegister, onForgot, signupOpen = true }) {
   const { t } = useLanguage();
   const { theme } = useTheme();
   // Pre-fill the last username used on this device so returning users only need
@@ -673,9 +690,15 @@ function LoginForm({ onSuccess, onRegister, onForgot }) {
               : (loading ? '…' : t('auth.login'))}
           </button>
 
-          <button type="button" style={s.btnSecondary} onClick={onRegister}>
-            {t('auth.register')}
-          </button>
+          {signupOpen ? (
+            <button type="button" style={s.btnSecondary} onClick={onRegister}>
+              {t('auth.register')}
+            </button>
+          ) : (
+            <div style={{ marginTop: '12px', fontSize: '12px', color: 'var(--muted)', textAlign: 'center', lineHeight: 1.6 }}>
+              {t('auth.inviteOnlyHint')}
+            </div>
+          )}
 
           <button
             type="button"
@@ -1083,7 +1106,7 @@ function PasswordStrengthBar({ password }) {
   );
 }
 
-function RegisterForm({ onSuccess, onBack }) {
+function RegisterForm({ onSuccess, onBack, invite = '', authStatus = null }) {
   const { t } = useLanguage();
   const { theme } = useTheme();
   const [username, setUsername] = useState('');
@@ -1099,8 +1122,20 @@ function RegisterForm({ onSuccess, onBack }) {
   const [hasExistingAccount, setHasExistingAccount] = useState(false);
   useEffect(() => {
     fetch('/api/auth/status').then((r) => r.json())
-      .then((d) => setHasExistingAccount(!!d.hasUsers)).catch(() => {});
+      // On a home server other people's accounts are expected; the warning
+      // is about making a second account on your own device.
+      .then((d) => setHasExistingAccount(!!d.hasUsers && !d.serverMode)).catch(() => {});
   }, []);
+  // Home server: say straight away if the invite link no longer works.
+  const [inviteState, setInviteState] = useState(invite ? 'checking' : 'none'); // none | checking | valid | invalid
+  useEffect(() => {
+    if (!invite) return;
+    fetch(`/api/auth/invite/${encodeURIComponent(invite)}`).then((r) => r.json())
+      .then((d) => setInviteState(d.valid ? 'valid' : 'invalid'))
+      .catch(() => setInviteState('valid')); // let the sign-up call decide
+  }, [invite]);
+  const needsInvite = authStatus?.signupOpen === false;
+  const inviteBlocked = needsInvite && inviteState !== 'valid' && inviteState !== 'checking';
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -1119,7 +1154,7 @@ function RegisterForm({ onSuccess, onBack }) {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: username.trim(), password, agreed_to_terms: true }),
+        body: JSON.stringify({ username: username.trim(), password, agreed_to_terms: true, ...(invite ? { invite } : {}) }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -1150,6 +1185,11 @@ function RegisterForm({ onSuccess, onBack }) {
           <div style={s.tagline}>{t('auth.tagline')}</div>
         </div>
         <div style={s.formCol}>
+          {inviteBlocked && (
+            <div style={{ ...s.error, marginBottom: '18px', lineHeight: 1.6 }}>
+              {inviteState === 'invalid' ? t('auth.inviteInvalid') : t('auth.inviteOnlyHint')}
+            </div>
+          )}
           {hasExistingAccount && (
             <div style={{ ...s.error, borderColor: 'var(--strong)', marginBottom: '18px', lineHeight: 1.6 }}>
               {t('auth.existingAccountWarning')}
@@ -1247,7 +1287,7 @@ function RegisterForm({ onSuccess, onBack }) {
           <button
             style={{ ...s.btn, marginTop: '20px', opacity: (loading || !agreedToTerms) ? 0.5 : 1 }}
             type="submit"
-            disabled={loading || !agreedToTerms}
+            disabled={loading || !agreedToTerms || inviteBlocked}
           >
             {loading ? t('auth.creating') : t('auth.createAccount')}
           </button>
@@ -1257,7 +1297,7 @@ function RegisterForm({ onSuccess, onBack }) {
           </button>
 
           <div style={s.hint}>
-            {t('auth.localHint').split('\n').map((line, i, arr) => (
+            {t(authStatus?.serverMode ? 'auth.serverHint' : 'auth.localHint').split('\n').map((line, i, arr) => (
               <span key={i}>{line}{i < arr.length - 1 && <br />}</span>
             ))}
           </div>

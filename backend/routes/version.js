@@ -41,6 +41,11 @@ router.get('/', (req, res) => {
 // ── GET /api/version/check — compare against latest GitHub release ──────────
 router.get('/check', async (req, res) => {
   const current = pkg.version;
+  // A home server is updated by whoever runs it (git pull + docker compose,
+  // see docs/SERVER.md), not by the desktop installers this banner links to.
+  if (require('../serverMode').SERVER_MODE) {
+    return res.json({ current, latest: null, hasUpdate: false, serverMode: true });
+  }
 
   // Cached?
   if (!req.query.refresh) {

@@ -27,6 +27,7 @@ import { applyFontScale, getFontScale, setFontScale, installZoomShortcuts } from
 import { TutorialProvider, useTutorial } from './components/TutorialContext';
 import { TagEmojiProvider } from './hooks/useTagEmojis';
 import { TOUR_HOST } from './data/tutorials';
+import { resetServerInfo } from './utils/serverInfo';
 
 // Apply font scale at module load so the very first paint already honours the
 // user's saved size — avoids a flash of default-size text.
@@ -612,6 +613,9 @@ export default function App() {
         setBackupSplash(false);
       }
     } catch {}
+    // Home server: clear the media cookie that lets <img> load your photos.
+    try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {}
+    resetServerInfo();
     clearStoredToken();
     window.liminal?.clearSession?.();
     setAuthStatus('gate');

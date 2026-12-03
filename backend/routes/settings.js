@@ -363,6 +363,16 @@ router.put('/username', (req, res) => {
 // spawning a detached relauncher that kills the parent Electron process and
 // starts a fresh instance.
 router.post('/restart', (req, res) => {
+  // Home server: restarting affects everyone, so only the admin may, and it
+  // simply exits — Docker's restart policy (unless-stopped) starts it again.
+  if (require('../serverMode').SERVER_MODE) {
+    const me = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(req.userId);
+    if (!me?.is_admin) return res.status(403).json({ error: 'Only the server admin can restart Liminal.' });
+    console.log(`[restart] restart requested by user ${req.userId}`);
+    res.json({ success: true, restarting: true });
+    setTimeout(() => process.exit(0), 500);
+    return;
+  }
   res.json({ ok: true });
   setTimeout(doRestart, 400);
 });

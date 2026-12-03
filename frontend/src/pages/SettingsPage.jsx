@@ -13,6 +13,9 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { waitForChatterbox, withLoadingToast } from '../utils/ttsStatus';
 import { TOUR_LABELS, TOUR_ORDER } from '../data/tutorials';
 import { useTutorial } from '../components/TutorialContext';
+import ServerPeople from '../components/ServerPeople';
+import ServerBackup from '../components/ServerBackup';
+import { useServerInfo } from '../utils/serverInfo';
 
 // ── Shared styles ─────────────────────────────────────────────────────────────
 const TABS = [
@@ -306,10 +309,14 @@ export default function SettingsPage({ username, onLogout, avatarUrl, onAvatarCh
   const [activeTab, setActiveTab] = useState('general');
   const { toast, show: showToast } = useToast();
   const [saving, setSaving] = useState(false);
+  // Home server: the admin gets a People tab (accounts and invite links).
+  const [isServerAdmin, setIsServerAdmin] = useState(false);
 
   useEffect(() => {
     apiFetch('/api/settings').then(r => r.json()).then(setCfg).catch(() => {});
+    apiFetch('/api/auth/me').then(r => r.json()).then((me) => setIsServerAdmin(!!me?.is_admin)).catch(() => {});
   }, []);
+  const tabs = isServerAdmin ? [...TABS, { id: 'people', labelKey: 'settings.tabPeople' }] : TABS;
 
   async function save(patch) {
     setSaving(true);
@@ -355,7 +362,7 @@ export default function SettingsPage({ username, onLogout, avatarUrl, onAvatarCh
             <div style={s.tabStripTitle}>{t('settings.title')}</div>
           </>
         )}
-        {TABS.map(tab => (
+        {tabs.map(tab => (
           <button
             key={tab.id}
             style={isMobile ? {
@@ -384,6 +391,7 @@ export default function SettingsPage({ username, onLogout, avatarUrl, onAvatarCh
         {activeTab === 'data'    && <DataSection showToast={showToast} />}
         {activeTab === 'general'    && <GeneralSection cfg={cfg} set={set} save={save} saving={saving} showToast={showToast} />}
         {activeTab === 'appearance' && <AppearanceSection showToast={showToast} />}
+        {activeTab === 'people' && isServerAdmin && <ServerPeople showToast={showToast} />}
       </div>
 
       {toast && <div style={s.toast}>{toast}</div>}
@@ -2123,6 +2131,7 @@ function RestartButton() {
 
 function DataSection({ showToast }) {
   const { t } = useLanguage();
+  const { serverMode } = useServerInfo();
   const [deleteTarget, setDeleteTarget] = useState(null); // 'entries' | 'notes' | 'conversations' | 'all'
   const [deleteStep, setDeleteStep] = useState(null); // null | 'confirm' | 'password'
   const [password, setPassword] = useState('');
@@ -2322,6 +2331,10 @@ function DataSection({ showToast }) {
 
   return (
     <>
+      {/* Backup: a folder on this computer (desktop), or a download (home server) */}
+      {serverMode ? (
+        <ServerBackup Section={Section} Field={Field} Btn={Btn} inputStyle={s.input} showToast={showToast} />
+      ) : (<>
       {/* Backup Configuration */}
       <Section title={t('settings.backupConfig')}>
         <Field label={t('settings.backupLocation')} hint={t('settings.backupLocationHint')}>
@@ -2379,6 +2392,7 @@ function DataSection({ showToast }) {
         </div>
 
       </Section>
+      </>)}
 
       {/* Restore from backup */}
       <Section title={t('settings.restoreBackup')}>
@@ -2676,6 +2690,7 @@ function ReplayTutorialsSection() {
 
 function GeneralSection({ cfg, set, save, saving, showToast }) {
   const { t } = useLanguage();
+  const { serverMode, isAdmin } = useServerInfo();
   const { theme } = useTheme();
 
   // ── Version / updates ───────────────────────────────────────────────────
@@ -2737,8 +2752,8 @@ function GeneralSection({ cfg, set, save, saving, showToast }) {
 
   return (
     <>
-      {/* Open on startup */}
-      <Section title={t('settings.openOnStartup')}>
+      {/* Open on startup (desktop app only) */}
+      {!serverMode && <Section title={t('settings.openOnStartup')}>
         <Field hint={t('settings.openOnStartupHint')}>
           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: window.liminal?.setLoginItem ? 'pointer' : 'not-allowed', opacity: window.liminal?.setLoginItem ? 1 : 0.5 }}>
             <input
@@ -2756,12 +2771,12 @@ function GeneralSection({ cfg, set, save, saving, showToast }) {
             <span style={{ fontSize: '13px', color: 'var(--body)' }}>{t('settings.openOnStartupLabel')}</span>
           </label>
         </Field>
-      </Section>
+      </Section>}
 
-      {/* Restart Liminal */}
-      <Section title={t('settings.restart')}>
+      {/* Restart Liminal — on a home server it restarts it for everyone, so admin only */}
+      {(!serverMode || isAdmin) && <Section title={t('settings.restart')}>
         <RestartButton />
-      </Section>
+      </Section>}
 
       {/* Weather location */}
       <WeatherLocationField />
