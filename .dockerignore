@@ -1,0 +1,38 @@
+# Personal-only providers: must NEVER be in an image (the repo is public and
+# vendors don't allow offering their consumer logins). The Dockerfile also
+# fails the build if it finds this folder.
+backend/personal/
+backend/default-voices/For_Savva_Only/
+
+# Secrets and runtime data
+.env
+.env.*
+backend/.env
+backend/data/*
+!backend/data/*.js
+!backend/data/quotes/
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# Built / installed on the inside
+node_modules/
+frontend/node_modules/
+backend/node_modules/
+frontend/dist/
+dist/
+dist-installers/
+build/
+
+# Not needed in a server image
+.git/
+.claude/
+.codex/
+.vscode/
+.venv*/
+venv/
+__pycache__/
+tts_compare_out/
+notion_import_data.json
+electron/

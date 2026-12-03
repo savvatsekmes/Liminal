@@ -35,11 +35,16 @@ const DEV_ORIGINS = ['http://localhost:3000', 'http://127.0.0.1:3000'];
 //    always send Origin on those, so a write whose Origin isn't the address
 //    the app was opened at (or the dev server) is refused.
 const os = require('os');
+const serverMode = require('./serverMode');
+if (serverMode.TRUST_PROXY) app.set('trust proxy', 'loopback');
 const OWN_NAMES = new Set(['localhost', os.hostname().toLowerCase(), `${os.hostname().toLowerCase()}.local`]);
+// Extra names (e.g. a Tailscale liminal.<tailnet>.ts.net) come from
+// LIMINAL_ALLOWED_HOSTS — named one by one, so the rebinding guard stays.
 function hostAllowed(hostHeader) {
   const host = String(hostHeader || '').toLowerCase().replace(/:\d+$/, '');
   if (!host) return false;
   if (OWN_NAMES.has(host) || host.endsWith('.localhost')) return true;
+  if (serverMode.extraHostAllowed(host)) return true;
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true;   // IPv4 literal
   if (host.startsWith('[') && host.endsWith(']')) return true; // IPv6 literal
   return false;
