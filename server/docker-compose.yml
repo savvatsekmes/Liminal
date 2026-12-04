@@ -30,6 +30,7 @@ services:
     environment:
       LIMINAL_ALLOWED_HOSTS: ${LIMINAL_ALLOWED_HOSTS:-}
       LIMINAL_TRUST_PROXY: ${LIMINAL_TRUST_PROXY:-1}
+      LIMINAL_OPEN_SIGNUP: ${LIMINAL_OPEN_SIGNUP:-0}
       LIMINAL_JWT_SECRET: ${LIMINAL_JWT_SECRET:?run install.sh or set LIMINAL_JWT_SECRET in .env}
       LIMINAL_TTS_URL: http://tts:8100
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}

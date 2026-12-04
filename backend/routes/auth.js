@@ -92,8 +92,8 @@ router.get('/status', (req, res) => {
     hasUsers: count > 0,
     serverMode: serverMode.SERVER_MODE,
     // On a home server, only the very first account may sign up freely; the
-    // rest need an invite link from the admin.
-    signupOpen: !serverMode.SERVER_MODE || count === 0,
+    // rest need an invite link from the admin, unless sign-up is set open.
+    signupOpen: !serverMode.SERVER_MODE || count === 0 || serverMode.OPEN_SIGNUP,
   });
 });
 
@@ -126,7 +126,7 @@ router.post('/register', async (req, res) => {
   const inviteToken = req.body.invite;
   if (serverMode.SERVER_MODE) {
     const users = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
-    if (users > 0 && !findUsableInvite(inviteToken)) {
+    if (users > 0 && !serverMode.OPEN_SIGNUP && !findUsableInvite(inviteToken)) {
       return res.status(403).json({ error: 'Sign-up needs an invite link from the person who runs this server.', invite_required: true });
     }
   }
@@ -145,8 +145,8 @@ router.post('/register', async (req, res) => {
       const users = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
       let invite = null;
       if (serverMode.SERVER_MODE && users > 0) {
-        invite = findUsableInvite(inviteToken);
-        if (!invite) throw Object.assign(new Error('This invite link has already been used or has expired.'), { status: 403 });
+        invite = inviteToken ? findUsableInvite(inviteToken) : null;
+        if (!invite && !serverMode.OPEN_SIGNUP) throw Object.assign(new Error('This invite link has already been used or has expired.'), { status: 403 });
       }
       const result = db.prepare(`
         INSERT INTO users (

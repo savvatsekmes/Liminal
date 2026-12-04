@@ -29,6 +29,9 @@ module.exports = {
   EXTRA_HOSTS,
   extraHostAllowed,
   TRUST_PROXY: process.env.LIMINAL_TRUST_PROXY === '1',
+  // Off by default: after the first (admin) account, sign-up needs an invite.
+  // LIMINAL_OPEN_SIGNUP=1 lets anyone who can reach the server sign up.
+  OPEN_SIGNUP: SERVER_MODE && process.env.LIMINAL_OPEN_SIGNUP === '1',
 };
 
 // ── Machine-wide settings on a shared server ────────────────────────────────

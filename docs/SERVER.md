@@ -177,6 +177,10 @@ you see **"Unrecognised host"**, add the name you used to the list.
 - After that, sign-up is closed. The admin makes **invite links** in
   **Settings → People**. Each link works once and expires after 7 days.
   Send it privately; whoever opens it picks their own username and password.
+  On a network where you trust everyone (a family LAN), set
+  `LIMINAL_OPEN_SIGNUP=1` in `.env` to skip invites: anyone who can reach
+  the server can then sign up. Each journal stays private to its owner either
+  way; an unwanted account only costs disk space and GPU time.
 - Everyone gets a **recovery key** when they sign up. It's the only way back
   in if they forget their password. The admin **can't** reset passwords
   (see [What's private](#whats-private-and-from-whom)).
