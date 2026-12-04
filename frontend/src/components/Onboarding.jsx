@@ -1249,7 +1249,15 @@ function OllamaStep({ onContinue, onBack, onSkipForNow, onSkipCompletely, saving
 
   useEffect(() => { checkOllama(); }, []);
 
-  const tier = PERFORMANCE_TIERS.find(pt => pt.id === selectedTier);
+  // A tier counts as installed when Ollama has that exact model or a tagged
+  // variant of it (e.g. "qwen3.8:27b-iq4-64k" for "qwen3.8:27b"), and then
+  // uses the installed one instead of downloading the plain model again.
+  const tiers = PERFORMANCE_TIERS.map(pt => {
+    if (installedModels.has(pt.model)) return pt;
+    const variant = [...installedModels].find(name => name.startsWith(`${pt.model}-`));
+    return variant ? { ...pt, model: variant } : pt;
+  });
+  const tier = tiers.find(pt => pt.id === selectedTier);
   const isInstalled = tier && installedModels.has(tier.model);
 
   async function downloadModel() {
@@ -1370,7 +1378,7 @@ function OllamaStep({ onContinue, onBack, onSkipForNow, onSkipCompletely, saving
             {t('onboarding.ollamaTierHeading')}
           </div>
 
-          {PERFORMANCE_TIERS.map(pt => {
+          {tiers.map(pt => {
             const active = selectedTier === pt.id;
             const installed = installedModels.has(pt.model);
             return (
