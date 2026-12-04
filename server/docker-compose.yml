@@ -37,6 +37,10 @@ services:
       # the Ollama server has, in Settings.
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
       VISION_MODEL: ${VISION_MODEL:-}
+      # Sharing Ollama with other apps: see .env.example.
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-}
+      OLLAMA_FALLBACK_MODEL: ${OLLAMA_FALLBACK_MODEL:-}
+      OLLAMA_FALLBACK_WHEN: ${OLLAMA_FALLBACK_WHEN:-}
       LIMINAL_BACKUP_DIR: /backups
       LIMINAL_BACKUP_TIME: ${LIMINAL_BACKUP_TIME:-03:30}
       LIMINAL_BACKUP_KEEP: ${LIMINAL_BACKUP_KEEP:-14}

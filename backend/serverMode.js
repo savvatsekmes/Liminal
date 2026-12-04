@@ -75,3 +75,31 @@ module.exports.ADMIN_ONLY_SETTINGS = ADMIN_ONLY_SETTINGS;
 module.exports.requireAdminOnServer = requireAdminOnServer;
 module.exports.desktopOnly = desktopOnly;
 module.exports.isAdmin = isAdmin;
+
+// ── Sharing an Ollama with other apps ────────────────────────────────────────
+// OLLAMA_NUM_CTX: Liminal normally asks for an 8K or 16K context per call.
+// Ollama reloads a model whenever a call asks for a different context than
+// it's loaded with, so on an Ollama shared with other apps every Liminal call
+// could reload a big model. "model" sends no context size at all (the
+// model's own, e.g. from its Modelfile); a number sends that one size always.
+function ollamaNumCtx(requested) {
+  const v = String(process.env.OLLAMA_NUM_CTX || '').trim().toLowerCase();
+  if (v === 'model') return undefined;
+  const n = parseInt(v, 10);
+  return n > 0 ? n : requested;
+}
+
+// OLLAMA_FALLBACK_MODEL + OLLAMA_FALLBACK_WHEN: while any of the listed files
+// exists (e.g. a "game mode is on" marker another tool writes), use the
+// fallback model for chat and photos instead of the usual one, so Liminal
+// doesn't pull a big model back onto a GPU that's busy with something else.
+const FALLBACK_FILES = String(process.env.OLLAMA_FALLBACK_WHEN || '').split(',').map((s) => s.trim()).filter(Boolean);
+function ollamaModelOverride() {
+  const model = (process.env.OLLAMA_FALLBACK_MODEL || '').trim();
+  if (!model || !FALLBACK_FILES.length) return null;
+  const fs = require('fs');
+  return FALLBACK_FILES.some((f) => { try { return fs.existsSync(f); } catch { return false; } }) ? model : null;
+}
+
+module.exports.ollamaNumCtx = ollamaNumCtx;
+module.exports.ollamaModelOverride = ollamaModelOverride;

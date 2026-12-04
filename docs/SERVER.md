@@ -201,6 +201,22 @@ b11750, CUDA 12.8). The admin downloads a model in **Settings → Language
 Model** and it runs on `LLM_GPU`. It needs as much GPU memory as the model's
 size, so on a card shared with other things, use a small model or Ollama.
 
+**Sharing Ollama with other apps.** Ollama reloads a model whenever a call
+asks for a different context size than it's loaded with, and Liminal
+normally asks for 8K or 16K. If the model is shared, set
+`OLLAMA_NUM_CTX=model` so Liminal uses the model's own context and never
+causes a reload. If another tool sometimes needs the GPU (a game mode, a VM),
+`OLLAMA_FALLBACK_MODEL` names a smaller model to use while any file in
+`OLLAMA_FALLBACK_WHEN` exists; mount the folder holding those marker files
+read-only in a `docker-compose.override.yml` (not tracked by git), e.g.
+
+```yaml
+services:
+  liminal:
+    volumes:
+      - /home/you/.local/state:/host-state:ro
+```
+
 Each person can still use their own Claude or OpenAI **API key** in Settings;
 it's stored encrypted with their own password.
 

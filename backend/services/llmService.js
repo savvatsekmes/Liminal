@@ -81,7 +81,8 @@ function getSettings() {
     openaiKey:        s.get('openai_api_key'),
     openaiModel:      s.get('openai_model') || 'gpt-4.1',
     ollamaUrl:        s.get('ollama_url') || 'http://localhost:11434',
-    ollamaModel:      s.get('ollama_model') || 'llama3.1',
+    // A fallback model while another tool has the GPU busy (serverMode.js).
+    ollamaModel:      require('../serverMode').ollamaModelOverride() || s.get('ollama_model') || 'llama3.1',
     ollamaThink:      s.get('ollama_think') === 'true',
     builtinModel:     s.get('builtin_model') || '',
     claudeSubscriptionModel:  s.get('claude_subscription_model') || 'default',
@@ -193,7 +194,7 @@ async function callOllama(systemPrompt, userMessage, options = {}) {
             { role: 'user', content: userMessage },
           ],
           options: {
-            num_ctx: options.numCtx || 8192,
+            num_ctx: require('../serverMode').ollamaNumCtx(options.numCtx || 8192),
           },
         }),
       });
@@ -356,7 +357,7 @@ async function* stream(systemPrompt, userMessage, options = {}) {
           { role: 'user', content: userMessage },
         ],
         options: {
-          num_ctx: options.numCtx || 8192,
+          num_ctx: require('../serverMode').ollamaNumCtx(options.numCtx || 8192),
         },
       }),
     });
@@ -489,7 +490,7 @@ async function callWithHistory(systemPrompt, messages, options = {}) {
           ...messages.map((m) => ({ role: m.role, content: m.content })),
         ],
         options: {
-          num_ctx: options.numCtx || 8192,
+          num_ctx: require('../serverMode').ollamaNumCtx(options.numCtx || 8192),
         },
       }),
     });

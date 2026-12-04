@@ -16,7 +16,7 @@ function getOllamaSettings() {
   const s = require('../services/settingsService');
   return {
     ollamaUrl: s.get('ollama_url') || 'http://localhost:11434',
-    visionModel: s.get('vision_model') || 'llama3.2-vision',
+    visionModel: require('../serverMode').ollamaModelOverride() || s.get('vision_model') || 'llama3.2-vision',
   };
 }
 

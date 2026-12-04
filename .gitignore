@@ -74,3 +74,6 @@ backend/personal/
 # Per-project Codex CLI config. Can contain MCP server tokens (e.g. Notion) in
 # plain text, and this repo is public — never commit it.
 .codex/
+
+# Per-machine compose overrides (server/)
+server/docker-compose.override.yml
