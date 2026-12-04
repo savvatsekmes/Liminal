@@ -602,6 +602,26 @@ async function pruneIndex(entryExists, memoryExists, modelId) {
   return removed;
 }
 
+/**
+ * Copy every account's index folders into destRoot (for the server's nightly
+ * backup). Each folder is copied from inside its write queue, so a write in
+ * progress can't leave a half-written index.json in the copy.
+ */
+async function copyIndexesTo(destRoot) {
+  for (const m of liveModels()) {
+    const root = usersRoot(m);
+    if (!fs.existsSync(root)) continue;
+    for (const u of knownUsers(m)) {
+      for (const kind of ['entries', 'memories']) {
+        const dir = userDir(m, u, kind);
+        if (!fs.existsSync(dir)) continue;
+        const dest = path.join(destRoot, path.relative(DATA_DIR, dir));
+        await _enqueueWrite(dir, async () => fs.cpSync(dir, dest, { recursive: true }));
+      }
+    }
+  }
+}
+
 /** Index size for this user (Settings → Librarian). */
 async function status(userId) {
   const m = model();
@@ -626,5 +646,5 @@ module.exports = {
   embed, embedMany, similarity,
   indexEntry, indexEntryInto, indexEntriesInto, querySimilar, entryVectors,
   indexMemory, indexMemoryInto, indexMemoriesInto, unindexMemory, queryMemoriesSimilar, getMemoryIndex,
-  warmup, invalidateIndexCache, splitSharedIndex, VECTRA_DIR, VECTRA_MEMORIES_DIR,
+  warmup, invalidateIndexCache, splitSharedIndex, copyIndexesTo, VECTRA_DIR, VECTRA_MEMORIES_DIR,
 };

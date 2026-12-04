@@ -32,8 +32,9 @@ const KEEP = Math.max(1, parseInt(process.env.LIMINAL_BACKUP_KEEP, 10) || 14);
 const TIME = /^\d{1,2}:\d{2}$/.test(process.env.LIMINAL_BACKUP_TIME || '') ? process.env.LIMINAL_BACKUP_TIME : '03:30';
 const PASSPHRASE = process.env.LIMINAL_BACKUP_PASSPHRASE || '';
 const PREFIX = 'liminal-server-';
-// Folders (and files) inside DATA_DIR that a restore needs.
-const INCLUDE = [/^vectra-.*-users$/, /^journal-media$/, /^avatars$/];
+// Folders inside DATA_DIR that a restore needs. The search indexes are copied
+// separately, through their write queues (embeddingService.copyIndexesTo).
+const INCLUDE = [/^journal-media$/, /^avatars$/];
 
 const status = { running: false, last: null, error: null, file: null, nextAt: null };
 
@@ -66,6 +67,7 @@ async function backupNow() {
     fs.mkdirSync(work, { recursive: true });
 
     await require('../database').backup(path.join(work, 'liminal.db'));
+    await require('./embeddingService').copyIndexesTo(work);
     for (const name of fs.readdirSync(DATA_DIR)) {
       if (INCLUDE.some((re) => re.test(name))) {
         fs.cpSync(path.join(DATA_DIR, name), path.join(work, name), { recursive: true });

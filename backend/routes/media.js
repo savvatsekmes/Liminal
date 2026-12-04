@@ -30,7 +30,17 @@ router.use((req, res, next) => {
 if (SERVER_MODE) {
   router.use((req, res, next) => {
     const uid = mediaUserId(req);
-    const entryId = Number(String(req.path).split('/')[1]);
+    // Check the path that will actually be served: express.static decodes
+    // and normalises it, so "/12/%2e%2e/13/x.png" would otherwise pass the
+    // check for entry 12 and serve entry 13's file. Refuse anything that
+    // isn't already a plain, normalised path.
+    let decoded;
+    try { decoded = decodeURIComponent(req.path); } catch { return res.status(404).json({ error: 'Not found' }); }
+    if (decoded.includes('\0') || decoded.includes('\\') || path.posix.normalize(decoded) !== decoded
+        || decoded.split('/').some((seg) => seg === '..' || seg === '.')) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    const entryId = Number(decoded.split('/')[1]);
     const owner = Number.isInteger(entryId)
       ? require('../database').prepare('SELECT user_id FROM entries WHERE id = ?').get(entryId)?.user_id
       : null;

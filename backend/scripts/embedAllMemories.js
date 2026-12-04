@@ -26,9 +26,11 @@ function parseArgs(argv) {
   return out;
 }
 
-async function getIndexedIds() {
+async function getIndexedIds(userId) {
   try {
-    return await embedding.indexedMemoryIds();
+    // Each account has its own index; outside a request there's no current
+    // user, so name it.
+    return await embedding.indexedMemoryIds(undefined, userId);
   } catch (err) {
     console.warn('[embed] Could not enumerate existing index, will re-embed everything:', err.message);
     return new Set();
@@ -70,15 +72,14 @@ async function runForUser(userId, options, alreadyIndexed) {
   const opts = parseArgs(process.argv);
   console.log('[embed] starting', opts);
 
-  const alreadyIndexed = opts.force ? new Set() : await getIndexedIds();
-  console.log(`[embed] ${alreadyIndexed.size} memories already in index (skipping unless --force)`);
-
   const userIds = opts.userId
     ? [opts.userId]
     : db.prepare('SELECT id FROM users').all().map((u) => u.id);
 
   for (const uid of userIds) {
     try {
+      const alreadyIndexed = opts.force ? new Set() : await getIndexedIds(uid);
+      console.log(`[embed] user ${uid}: ${alreadyIndexed.size} memories already in index (skipping unless --force)`);
       await runForUser(uid, opts, alreadyIndexed);
     } catch (err) {
       console.error(`[embed] user ${uid} failed:`, err.message);

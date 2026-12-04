@@ -43,10 +43,14 @@ const FIXED_SETTINGS = {
   voices_path: () => '',
   tts_device: () => 'auto',        // the GPU is picked in .env (TTS_GPU)
   llm_device: () => 'auto',
+  builtin_device: () => 'auto',    // the built-in engine's GPU is LLM_GPU in .env
   backup_location: () => '',       // the server's own backups are set in .env
   auto_backup_enabled: () => 'false',
 };
-const ADMIN_ONLY_SETTINGS = new Set(['ollama_url', 'tts_model', 'whisper_model']);
+// builtin_model / builtin_ctx drive the one shared llama-server process: as
+// per-person values, two people on different models would restart it under
+// each other mid-reply.
+const ADMIN_ONLY_SETTINGS = new Set(['ollama_url', 'tts_model', 'whisper_model', 'builtin_model', 'builtin_ctx']);
 
 /** Express middleware: in server mode, only the admin may continue. */
 function requireAdminOnServer(req, res, next) {

@@ -52,8 +52,10 @@ function requireAuth(req, res, next) {
   }
   // A deleted account's token stops working straight away.
   if (!userExists(decoded.userId)) return rejectSession(res, 'Account no longer exists');
-  // Media-only tokens (the cookie below) never open the API.
-  if (decoded.scope) return rejectSession(res, 'Invalid or expired token');
+  // Media-only tokens (the cookie below) and the 2-minute YubiKey step-up
+  // token from /login never open the API: the step-up token only proves the
+  // password, and is checked by /login-yubikey itself.
+  if (decoded.scope || decoded.step_up) return rejectSession(res, 'Invalid or expired token');
   // Server mode: after a restart the token may still verify, but the journal
   // key is gone until the person signs in again.
   if (serverMode.SERVER_MODE && !require('../services/rowCrypto').hasUserKey(decoded.userId)) {

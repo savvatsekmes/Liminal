@@ -132,7 +132,11 @@ router.delete('/builtin/models/:id', requireAdminOnServer, (req, res) => {
     // Windows can't delete a file the engine has open — stop it first.
     if (builtin.status().model === modelId) builtin.stop();
     catalogs.deleteModel(req.params.id);
-    if (s.get('builtin_model') === modelId) s.set('builtin_model', '');
+    if (s.get('builtin_model') === modelId) {
+      // On a home server the engine's model is one shared setting.
+      if (require('../serverMode').SERVER_MODE) s.setGlobal('builtin_model', '');
+      else s.set('builtin_model', '');
+    }
     res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -151,7 +155,10 @@ router.post('/test-llm', async (req, res) => {
     if (provider === 'openai')  overrides.apiKey    = api_key;
   }
   if (model)      overrides.model     = model;
-  if (ollama_url) overrides.ollamaUrl = ollama_url;
+  // Home server: only the admin may try another AI server address; anyone
+  // else could otherwise make the server send requests to any address.
+  const sm = require('../serverMode');
+  if (ollama_url && (!sm.SERVER_MODE || sm.isAdmin(req.userId))) overrides.ollamaUrl = ollama_url;
 
   const result = await llm.testConnection(provider || s.get('llm_provider'), overrides);
   res.json(result);

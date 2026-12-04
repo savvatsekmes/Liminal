@@ -56,8 +56,11 @@ function encryptSecrets(userId) {
       continue;
     }
     // An older single-account install kept the key as a bare, global value.
-    // When this is the only account, it's theirs: move it into their own
-    // encrypted slot. With several accounts it stays a shared default.
+    // When this is the only account, it was theirs: move it into their own
+    // encrypted slot, so it's encrypted at rest and isn't silently lent to
+    // anyone who signs up later (on a home server: an invitee using the
+    // owner's paid key). With several accounts already it's a deliberately
+    // shared default, and stays as it is.
     const users = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
     const bare = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
     if (users === 1 && bare?.value) {
