@@ -194,7 +194,7 @@ async function callOllama(systemPrompt, userMessage, options = {}) {
             { role: 'user', content: userMessage },
           ],
           options: {
-            num_ctx: require('../serverMode').ollamaNumCtx(options.numCtx || 8192),
+            num_ctx: await require('../serverMode').resolveOllamaNumCtx(ollamaUrl, model, options.numCtx || 8192),
           },
         }),
       });
@@ -357,7 +357,7 @@ async function* stream(systemPrompt, userMessage, options = {}) {
           { role: 'user', content: userMessage },
         ],
         options: {
-          num_ctx: require('../serverMode').ollamaNumCtx(options.numCtx || 8192),
+          num_ctx: await require('../serverMode').resolveOllamaNumCtx(ollamaUrl, model, options.numCtx || 8192),
         },
       }),
     });
@@ -490,7 +490,7 @@ async function callWithHistory(systemPrompt, messages, options = {}) {
           ...messages.map((m) => ({ role: m.role, content: m.content })),
         ],
         options: {
-          num_ctx: require('../serverMode').ollamaNumCtx(options.numCtx || 8192),
+          num_ctx: await require('../serverMode').resolveOllamaNumCtx(ollamaUrl, model, options.numCtx || 8192),
         },
       }),
     });

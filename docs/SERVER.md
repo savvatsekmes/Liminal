@@ -204,10 +204,12 @@ size, so on a card shared with other things, use a small model or Ollama.
 **Sharing Ollama with other apps.** Ollama reloads a model whenever a call
 asks for a different context size than it's loaded with, and Liminal
 normally asks for 8K or 16K. If the model is shared, set
-`OLLAMA_NUM_CTX=model` so Liminal uses the model's own context and never
-causes a reload. If another tool sometimes needs the GPU (a game mode, a VM),
+`OLLAMA_NUM_CTX=model`: Liminal then uses the model's own context size (the
+`num_ctx` in its Modelfile) whenever it's big enough, and otherwise always
+the same 16K, so it doesn't cause reloads. If another tool sometimes needs the GPU (a game mode, a VM),
 `OLLAMA_FALLBACK_MODEL` names a smaller model to use while any file in
-`OLLAMA_FALLBACK_WHEN` exists; mount the folder holding those marker files
+`OLLAMA_FALLBACK_WHEN` exists (photo descriptions pause meanwhile if that
+model can't read images); mount the folder holding those marker files
 read-only in a `docker-compose.override.yml` (not tracked by git), e.g.
 
 ```yaml

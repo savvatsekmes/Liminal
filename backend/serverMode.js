@@ -80,11 +80,42 @@ module.exports.isAdmin = isAdmin;
 // OLLAMA_NUM_CTX: Liminal normally asks for an 8K or 16K context per call.
 // Ollama reloads a model whenever a call asks for a different context than
 // it's loaded with, so on an Ollama shared with other apps every Liminal call
-// could reload a big model. "model" sends no context size at all (the
-// model's own, e.g. from its Modelfile); a number sends that one size always.
-function ollamaNumCtx(requested) {
+// could reload a big model.
+//   model   use the model's own num_ctx (from its Modelfile, via /api/show)
+//           whenever it's at least what Liminal needs; otherwise Liminal's
+//   <n>     always send this one size
+//   (empty) Liminal's own sizes, as on the desktop
+const LIMINAL_MAX_CTX = 16384; // the largest context Liminal asks for (reflect, chat)
+const _modelCtx = new Map(); // `${url}|${model}` → { ctx, at }
+async function modelfileNumCtx(url, model) {
+  const key = `${url}|${model}`;
+  const hit = _modelCtx.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.ctx;
+  let ctx = null;
+  try {
+    const r = await fetch(`${url}/api/show`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model }), signal: AbortSignal.timeout(5000),
+    });
+    if (r.ok) {
+      // The Modelfile's PARAMETER num_ctx, not model_info's context_length
+      // (the architecture's maximum, which isn't what it's loaded with).
+      const m = /^num_ctx\s+(\d+)/m.exec((await r.json()).parameters || '');
+      ctx = m ? parseInt(m[1], 10) : null;
+    }
+  } catch { /* unknown: fall back to Liminal's size */ }
+  _modelCtx.set(key, { ctx, at: Date.now() });
+  return ctx;
+}
+async function resolveOllamaNumCtx(url, model, requested) {
   const v = String(process.env.OLLAMA_NUM_CTX || '').trim().toLowerCase();
-  if (v === 'model') return undefined;
+  if (v === 'model') {
+    const own = await modelfileNumCtx(url, model);
+    if (own && own >= requested) return own;
+    // No (or too small a) num_ctx of its own: always send Liminal's largest
+    // size, so calls don't alternate 8K/16K and reload it between them.
+    return Math.max(requested, LIMINAL_MAX_CTX);
+  }
   const n = parseInt(v, 10);
   return n > 0 ? n : requested;
 }
@@ -101,5 +132,18 @@ function ollamaModelOverride() {
   return FALLBACK_FILES.some((f) => { try { return fs.existsSync(f); } catch { return false; } }) ? model : null;
 }
 
-module.exports.ollamaNumCtx = ollamaNumCtx;
+// Can this Ollama model read images? (Its /api/show "capabilities".)
+async function ollamaModelHasVision(url, model) {
+  try {
+    const r = await fetch(`${url}/api/show`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model }), signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) return false;
+    return ((await r.json()).capabilities || []).includes('vision');
+  } catch { return false; }
+}
+
+module.exports.resolveOllamaNumCtx = resolveOllamaNumCtx;
+module.exports.ollamaModelHasVision = ollamaModelHasVision;
 module.exports.ollamaModelOverride = ollamaModelOverride;

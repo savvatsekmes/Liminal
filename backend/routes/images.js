@@ -87,6 +87,12 @@ router.post('/analyze', async (req, res) => {
 
   // Call Ollama vision model
   const { ollamaUrl, visionModel } = getOllamaSettings();
+  // While the GPU is busy (OLLAMA_FALLBACK_*), the smaller model may not read
+  // images: then photo descriptions wait rather than fail.
+  const sm = require('../serverMode');
+  if (sm.ollamaModelOverride() && !(await sm.ollamaModelHasVision(ollamaUrl, visionModel))) {
+    return res.status(503).json({ error: 'Photo descriptions are paused while the GPU is busy with something else. Try again later.' });
+  }
   console.log(`[images] Analyzing image hash=${hash} model=${visionModel}`);
 
   try {
