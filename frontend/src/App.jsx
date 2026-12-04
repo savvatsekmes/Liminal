@@ -36,6 +36,39 @@ applyFontScale(getFontScale());
 // ── Authenticated shell ───────────────────────────────────────────────────────
 // Mounted only after auth is confirmed — ensures hooks fetch with valid token.
 
+// ── Auto-lock clock ─────────────────────────────────────────────────────────
+// Last activity is shared through localStorage so it survives reloads and
+// covers every open tab; it falls back to memory if storage is blocked.
+const LAST_ACTIVE_KEY = 'liminal_last_active';
+const LOCK_TIMEOUT_KEY = 'liminal_lock_timeout_min';
+let lastActiveMem = 0;
+let lastActiveWrite = 0;
+
+function markActive(force = false) {
+  const now = Date.now();
+  lastActiveMem = now;
+  if (!force && now - lastActiveWrite < 5000) return;
+  lastActiveWrite = now;
+  try { localStorage.setItem(LAST_ACTIVE_KEY, String(now)); } catch {}
+}
+
+function isIdleFor(ms) {
+  let stored = 0;
+  try { stored = parseInt(localStorage.getItem(LAST_ACTIVE_KEY), 10) || 0; } catch {}
+  const last = Math.max(stored, lastActiveMem);
+  // Nothing recorded yet (first run, or storage blocked): start counting now.
+  if (!last) { markActive(true); return false; }
+  return Date.now() - last > ms;
+}
+
+function storedLockTimeout() {
+  try {
+    const v = parseInt(localStorage.getItem(LOCK_TIMEOUT_KEY), 10);
+    if (!isNaN(v)) return v;
+  } catch {}
+  return 30;
+}
+
 function AuthenticatedApp({ username, onLogout, isFirstSession, avatarUrl, onAvatarChange, lockTimeoutMinutes, layoutPreference }) {
   const [activeView, setActiveView] = useState(() => {
     const saved = sessionStorage.getItem('liminal_view');
@@ -67,35 +100,44 @@ function AuthenticatedApp({ username, onLogout, isFirstSession, avatarUrl, onAva
     window.addEventListener('liminal:replay-tour', onReplay);
     return () => window.removeEventListener('liminal:replay-tour', onReplay);
   }, [handleViewChange, tutorialApi]);
-  const [locked, setLocked] = useState(false);
-  const lockTimerRef = useRef(null);
-  // Apply the saved body font on app boot (no-op if user is on the default).
-  useFont();
   // 0 (or any non-positive value) means "never lock" — the user opted out
   // of the inactivity gate via Settings → Auto-lock after.
   const lockTimeoutMs = lockTimeoutMinutes > 0 ? lockTimeoutMinutes * 60 * 1000 : null;
+  // The lock compares the wall clock with the last activity, kept in
+  // localStorage, instead of relying on a running timer: a timer is paused
+  // while a laptop sleeps, frozen in background tabs, and lost on reload, so
+  // a browser left overnight came back unlocked. Reopening the page after
+  // the timeout now starts on the lock screen too.
+  const [locked, setLocked] = useState(() => lockTimeoutMs != null && isIdleFor(lockTimeoutMs));
+  // Apply the saved body font on app boot (no-op if user is on the default).
+  useFont();
 
-  const resetLockTimer = useCallback(() => {
-    if (lockTimerRef.current) clearTimeout(lockTimerRef.current);
-    if (lockTimeoutMs == null) return;
-    lockTimerRef.current = setTimeout(() => {
+  const resetLockTimer = useCallback(() => { markActive(true); }, []);
+
+  useEffect(() => {
+    if (locked || lockTimeoutMs == null) return undefined;
+    const check = () => { if (isIdleFor(lockTimeoutMs)) {
       setLocked(true);
       // Release TTS VRAM at lock — no point holding the model while the
       // user is away long enough to trigger auto-lock.
       window.liminal?.releaseTts?.().catch(() => {});
-    }, lockTimeoutMs);
-  }, [lockTimeoutMs]);
-
-  useEffect(() => {
+    } };
+    check();
     const events = ['mousedown', 'keydown', 'scroll', 'touchstart', 'mousemove'];
-    const handler = () => { if (!locked) resetLockTimer(); };
+    const handler = () => markActive();
     events.forEach(e => window.addEventListener(e, handler, { passive: true }));
-    resetLockTimer();
+    // Check again the moment the tab or laptop wakes, then every 15 s.
+    const onWake = () => { if (document.visibilityState !== 'hidden') check(); };
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('focus', onWake);
+    const interval = setInterval(check, 15000);
     return () => {
       events.forEach(e => window.removeEventListener(e, handler));
-      if (lockTimerRef.current) clearTimeout(lockTimerRef.current);
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('focus', onWake);
+      clearInterval(interval);
     };
-  }, [locked, resetLockTimer, lockTimeoutMs]);
+  }, [locked, lockTimeoutMs]);
   const [previewVersion, setPreviewVersion] = useState(null);
   const [pendingNoteId, setPendingNoteId] = useState(null);
   // "+ new" pill on the home widget: tells NotesPage / OraclePage to create
@@ -446,7 +488,12 @@ export default function App() {
   const [avatarUrl, setAvatarUrl] = useState(null);
   const [isFirstSession, setIsFirstSession] = useState(false);
   const [language, setLanguage] = useState('en');
-  const [lockTimeoutMinutes, setLockTimeoutMinutes] = useState(30);
+  const [lockTimeoutMinutes, setLockTimeoutMinutes] = useState(storedLockTimeout);
+  // Remember the timeout locally so a reload can lock straight away, before
+  // the settings request comes back.
+  useEffect(() => {
+    try { localStorage.setItem(LOCK_TIMEOUT_KEY, String(lockTimeoutMinutes)); } catch {}
+  }, [lockTimeoutMinutes]);
   // Onboarding-quiz result. Drives the home layout preset and tells the
   // portrait widget whether to render in personality-only mode (Seeker).
   const [layoutPreference, setLayoutPreference] = useState('liminal');
@@ -534,6 +581,8 @@ export default function App() {
   }, []);
 
   function handleAuthSuccess(u, onboardingComplete, password) {
+    // A fresh sign-in counts as activity, so an old timestamp can't lock it.
+    markActive(true);
     setUsername(u);
     // Forward password to Electron main process for encrypted backups
     if (password) window.liminal?.setSessionPassword(password, getStoredToken());
