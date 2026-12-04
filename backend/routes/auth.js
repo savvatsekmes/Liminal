@@ -212,6 +212,15 @@ router.post('/login', async (req, res) => {
   // this stage. Issue a short-lived step-up token and let the renderer
   // complete a WebAuthn PRF assertion via /login-yubikey.
   if (user.encryption_version === 1 && user.yubikey_enabled && user.user_key_by_yubikey) {
+    // Home server: no YubiKey step (see routes/yubikey.js). This account's
+    // journal only opens with the key or the recovery key, and recovering
+    // also turns YubiKey off, after which the password works here.
+    if (serverMode.SERVER_MODE) {
+      return res.status(403).json({
+        error: 'This account has a YubiKey, which a home server can\'t use. Choose "Forgot password?" and sign in with your recovery key; you can keep your password. After that, your password works here.',
+        yubikey_not_supported: true,
+      });
+    }
     const stepUp = jwt.sign(
       { userId: user.id, username: user.username, step_up: 'yubikey' },
       authMiddleware.getSecret(),
@@ -283,6 +292,7 @@ router.post('/login', async (req, res) => {
 // completed a WebAuthn PRF assertion against the user's enrolled credential.
 // We use the prf_output to unwrap user_key_by_yubikey and complete the login.
 router.post('/login-yubikey', async (req, res) => {
+  if (serverMode.SERVER_MODE) return res.status(400).json({ error: 'YubiKey sign-in isn\'t available on a home server.' });
   const { step_up_token, prf_output } = req.body || {};
   if (!step_up_token || !prf_output) {
     return res.status(400).json({ error: 'step_up_token and prf_output required' });
@@ -341,6 +351,7 @@ router.post('/login-yubikey', async (req, res) => {
 // without a PIN the helper returns PIN_REQUIRED; the frontend shows a PIN
 // field and re-posts here with the user-supplied PIN.
 router.post('/login-yubikey-native', async (req, res) => {
+  if (serverMode.SERVER_MODE) return res.status(400).json({ error: 'YubiKey sign-in isn\'t available on a home server.' });
   const { step_up_token, pin } = req.body || {};
   if (!step_up_token) return res.status(400).json({ error: 'step_up_token required' });
 

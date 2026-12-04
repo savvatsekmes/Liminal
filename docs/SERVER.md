@@ -267,6 +267,15 @@ Restore from backup**, entering the password the backup was made with. Their
 entries, notes, conversations, reflections, memories, portrait and settings
 come across, re-encrypted with their new account's key.
 
+**YubiKey.** The server doesn't use YubiKeys: a browser ties a security key
+to the address it was set up on, and can't use one at all on a plain IP
+address. Before moving, turn YubiKey off in the desktop app (**Settings →
+Account**) and then make the backup; a backup made with YubiKey on can't be
+opened here. An account that arrives with YubiKey still on (by copying the
+data folder) signs in once with its recovery key (**Forgot password?**; you
+can keep the same password), which turns YubiKey off, and from then on the
+password works.
+
 **The whole data folder (one household moving over at once).** Stop the
 desktop app, then copy its data folder (Windows `%APPDATA%\Liminal`, macOS
 `~/Library/Application Support/Liminal`) into `LIMINAL_DATA_DIR/app` on the

@@ -1770,6 +1770,7 @@ function TtsSlider({ label, hint, min, max, step, value, onChange }) {
 // ── Account Section ───────────────────────────────────────────────────────────
 function AccountSection({ cfg, set, save, showToast, username, onLogout, avatarUrl, onAvatarChange }) {
   const { t, lang, setLanguage: setLanguageFn } = useLanguage();
+  const { serverMode } = useServerInfo();
   const [currentPw, setCurrentPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
@@ -1996,9 +1997,11 @@ function AccountSection({ cfg, set, save, showToast, username, onLogout, avatarU
         </div>
       )}
 
-      <div style={s.divider} />
-
-      <YubikeyPanel />
+      {/* No YubiKey on a home server (see backend/routes/yubikey.js) */}
+      {!serverMode && <>
+        <div style={s.divider} />
+        <YubikeyPanel />
+      </>}
 
       <div style={s.divider} />
 

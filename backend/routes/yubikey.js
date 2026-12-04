@@ -29,6 +29,16 @@ const yubikeyNative = require('../services/yubikeyNative');
 
 router.use(requireAuth);
 
+// Home server: no YubiKey. The browser ties a security key to the address
+// it was set up on, it can't be used at all on a bare IP address (the LAN
+// address), and a YubiKey account can't be opened by its password alone. So
+// on a server, accounts use their password and recovery key.
+const NO_YUBIKEY_ON_SERVER = 'YubiKey sign-in isn\'t available on a home server. Your journal is protected by your password and recovery key.';
+router.use((req, res, next) => {
+  if (!require('../serverMode').SERVER_MODE || req.path === '/status') return next();
+  res.status(400).json({ error: NO_YUBIKEY_ON_SERVER, server_mode: true });
+});
+
 const KEY_FIELDS = `password_salt, recovery_salt, user_key_by_password, user_key_by_recovery, recovery_key_by_password, encryption_version, yubikey_enabled, yubikey_credential_id, yubikey_prf_salt, user_key_by_yubikey`;
 
 // ── GET /api/yubikey/status ──────────────────────────────────────────────────

@@ -699,6 +699,9 @@ router.post('/restore-backup', backupUpload.single('backup'), async (req, res) =
       // prf_output. Fall through to password wrap if no yubikey wrapping
       // exists (non-yubikey backup).
       if (envelope.yubikey) {
+        if (require('../serverMode').SERVER_MODE) {
+          return res.status(400).json({ error: 'This backup was made on an account with a YubiKey, which a home server can\'t use. In the desktop app, turn YubiKey off (Settings → Account), make a new backup, and restore that one here.' });
+        }
         if (!prf_output) {
           return res.status(422).json({
             error: 'This backup was made on a YubiKey-protected account. Tap your YubiKey to continue.',
@@ -740,6 +743,9 @@ router.post('/restore-backup', backupUpload.single('backup'), async (req, res) =
         data = JSON.parse(json);
       } catch (err) {
         if (err.code === 'YUBIKEY_REQUIRED') {
+          if (require('../serverMode').SERVER_MODE) {
+            return res.status(400).json({ error: 'This backup was made on an account with a YubiKey, which a home server can\'t use. In the desktop app, turn YubiKey off (Settings → Account), make a new backup, and restore that one here.' });
+          }
           return res.status(422).json({
             error: err.message,
             yubikey_required: true,
