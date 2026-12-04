@@ -128,12 +128,65 @@ function recordSuccess(userId) {
   ).run(userId);
 }
 
+// ── Home server: per (account, client) ───────────────────────────────────────
+// On the desktop only the person at the machine can guess, so one counter per
+// account is right. A home server is reachable by everyone on the LAN and
+// tailnet, and an account-wide lockout would let anyone lock someone else out
+// by typing wrong passwords for their username. So there the same schedule
+// runs per account AND client address: a guesser locks out only themselves.
+// Kept in memory; a restart (admin-only) clears it.
+const SERVER_MODE = require('../serverMode').SERVER_MODE;
+const perClient = new Map(); // `${userId}|${ip}` → { failed_attempts, consecutive_lockouts, lockout_until }
+
+function clientKey(userId, ip) {
+  return `${Number(userId)}|${ip || '?'}`;
+}
+function clientState(userId, ip) {
+  const r = perClient.get(clientKey(userId, ip)) || { failed_attempts: 0, consecutive_lockouts: 0, lockout_until: 0 };
+  return formatState({ id: Number(userId), ...r });
+}
+function clientFailure(userId, ip) {
+  const key = clientKey(userId, ip);
+  const r = perClient.get(key) || { failed_attempts: 0, consecutive_lockouts: 0, lockout_until: 0 };
+  r.failed_attempts += 1;
+  if (r.failed_attempts >= MAX_ATTEMPTS) {
+    r.lockout_until = nowSec() + cooldownSecondsForStreak(r.consecutive_lockouts);
+    r.consecutive_lockouts += 1;
+    r.failed_attempts = 0;
+  }
+  perClient.set(key, r);
+  if (perClient.size > 10000) perClient.delete(perClient.keys().next().value); // bound memory
+  return clientState(userId, ip);
+}
+
+// The exported API: `ip` (req.ip) switches to per-client tracking on a home
+// server and is ignored on the desktop.
+function stateByUserId(userId, ip) {
+  if (SERVER_MODE && ip !== undefined) return db.prepare('SELECT 1 FROM users WHERE id = ?').get(userId) ? clientState(userId, ip) : null;
+  return getStateByUserId(userId);
+}
+function stateByUsername(username, ip) {
+  if (SERVER_MODE && ip !== undefined) {
+    const row = username && db.prepare('SELECT id FROM users WHERE username = ?').get(String(username).trim());
+    return row ? clientState(row.id, ip) : null;
+  }
+  return getStateByUsername(username);
+}
+function failure(userId, ip) {
+  if (SERVER_MODE && ip !== undefined) return db.prepare('SELECT 1 FROM users WHERE id = ?').get(userId) ? clientFailure(userId, ip) : null;
+  return recordFailure(userId);
+}
+function success(userId, ip) {
+  if (SERVER_MODE && ip !== undefined) perClient.delete(clientKey(userId, ip));
+  recordSuccess(userId);
+}
+
 module.exports = {
   MAX_ATTEMPTS,
   COOLDOWN_HOURS,
   cooldownSecondsForStreak,
-  getStateByUsername,
-  getStateByUserId,
-  recordFailure,
-  recordSuccess,
+  getStateByUsername: stateByUsername,
+  getStateByUserId: stateByUserId,
+  recordFailure: failure,
+  recordSuccess: success,
 };

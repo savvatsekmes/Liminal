@@ -5,7 +5,7 @@
  * own search index, more fields encrypted with the account's key). Before the
  * first of those changes touches anything, this saves a complete, consistent
  * copy of liminal.db to DATA_DIR/backups/pre-migration/. It is taken once per
- * migration tag and never deleted automatically.
+ * migration tag and deleted after KEEP_DAYS (30) days (see cleanup()).
  *
  * The copy holds exactly what the database held: journal content stays
  * encrypted with each account's key, as it is in the live file.
@@ -64,4 +64,25 @@ function ensure(tag) {
   return p;
 }
 
-module.exports = { ensure, DIR };
+// The copies hold whatever the migration then encrypted (older plain-text
+// fields), so they don't stay forever: removed 30 days after they were made,
+// long enough to notice a problem and roll back.
+const KEEP_DAYS = 30;
+function cleanup() {
+  try {
+    if (!fs.existsSync(DIR)) return;
+    const cutoff = Date.now() - KEEP_DAYS * 24 * 3600 * 1000;
+    for (const f of fs.readdirSync(DIR)) {
+      if (!/^liminal-before-.*\.db$/.test(f)) continue;
+      const full = path.join(DIR, f);
+      if (fs.statSync(full).mtimeMs < cutoff) {
+        fs.rmSync(full, { force: true });
+        console.log(`[migration] removed the ${KEEP_DAYS}-day-old safety copy ${f}`);
+      }
+    }
+  } catch (err) {
+    console.warn('[migration] cleaning old safety copies failed:', err.message);
+  }
+}
+
+module.exports = { ensure, cleanup, DIR, KEEP_DAYS };

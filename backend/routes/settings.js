@@ -58,12 +58,14 @@ router.put('/', (req, res) => {
   // Home server: fixed settings can't be changed here, and admin-only ones
   // are written once for everyone, by the admin.
   const sm = require('../serverMode');
+  const ignored = [];
   if (sm.SERVER_MODE) {
     const admin = sm.isAdmin(req.userId);
     for (const key of Object.keys(updates)) {
-      if (sm.FIXED_SETTINGS[key]) delete updates[key];
+      if (sm.FIXED_SETTINGS[key]) { ignored.push(key); delete updates[key]; }
       else if (sm.ADMIN_ONLY_SETTINGS.has(key)) {
         if (admin) s.setGlobal(key, updates[key]);
+        else ignored.push(key);
         delete updates[key];
       }
     }
@@ -75,7 +77,9 @@ router.put('/', (req, res) => {
 
   // Switching away from the built-in engine frees its GPU memory now rather
   // than after the idle timeout.
-  if (updates.llm_provider && updates.llm_provider !== 'builtin') {
+  // (Not on a home server: one person switching provider mustn't stop the
+  // engine under someone else's reply; it unloads itself when idle.)
+  if (!sm.SERVER_MODE && updates.llm_provider && updates.llm_provider !== 'builtin') {
     require('../services/builtinLlm').stop();
   }
   const result = s.getAll();
@@ -83,6 +87,9 @@ router.put('/', (req, res) => {
   result.has_openai_key    = s.hasSecret('openai_api_key');
   result.has_tavily_key    = s.hasSecret('tavily_api_key');
   result.personal_providers_available = llm.personalProvidersAvailable();
+  // Home server: keys this person may not change (fixed in .env, or the
+  // admin's), so the page can say so instead of "Saved".
+  if (ignored.length) result.ignored_settings = ignored;
   res.json(result);
 });
 
@@ -246,7 +253,9 @@ router.get('/gpus', async (req, res) => {
 router.post('/test-tts', async (req, res) => {
   const fetch = require('node-fetch');
   const { chatterbox_url, voice } = req.body;
-  const url = chatterbox_url || s.get('chatterbox_url') || 'http://localhost:8100';
+  // Home server: the TTS address is fixed in .env; a value from the request
+  // would let anyone make the server POST to any address.
+  const url = (!require('../serverMode').SERVER_MODE && chatterbox_url) || s.get('chatterbox_url') || 'http://localhost:8100';
 
   try {
     const r = await fetch(`${url}/v1/audio/speech`, {
@@ -985,7 +994,13 @@ function buildExportData(userId, opts = {}) {
   // values via setMany() in the user-aware context.
   const settingsObj = {};
   const globalRows = db.prepare("SELECT key, value FROM settings WHERE key NOT LIKE '%::%'").all();
-  for (const { key, value } of globalRows) settingsObj[key] = value;
+  const sm = require('../serverMode');
+  for (const { key, value } of globalRows) {
+    // Home server: shared values aren't this person's to take away — above
+    // all a shared API key, which would otherwise sit in their backup.
+    if (sm.SERVER_MODE && (s.SECRET_KEYS.has(key) || sm.FIXED_SETTINGS[key] || sm.ADMIN_ONLY_SETTINGS.has(key))) continue;
+    settingsObj[key] = value;
+  }
   const userRows = db.prepare("SELECT key, value FROM settings WHERE key LIKE ?").all(`%::${userId}`);
   for (const { key, value } of userRows) {
     const baseKey = key.slice(0, key.indexOf('::'));

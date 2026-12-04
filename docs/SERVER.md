@@ -275,7 +275,8 @@ with its password unchanged. The oldest account becomes the server's admin.
 The first time each person signs in, Liminal saves a copy of the database
 (in `backups/pre-migration/` inside the data folder), then moves that
 person's search index into their own folder and encrypts a few fields older
-versions kept as plain text.
+versions kept as plain text. That copy still holds those fields unencrypted,
+so it's deleted automatically after 30 days.
 
 ## Updating
 

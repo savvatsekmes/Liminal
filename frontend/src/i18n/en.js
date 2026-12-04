@@ -730,6 +730,7 @@ export default {
   "settings.tabImport": "Import",
   "settings.tabData": "Data",
   "settings.tabPeople": "People",
+  "settings.adminOnly": "Only the server admin can change that setting.",
   "serverBackup.title": "Download a backup",
   "serverBackup.hint": "Saves your journal as an encrypted .liminal file on this device. It opens with your password, and you can restore it here or in the Liminal desktop app.",
   "serverBackup.passwordPlaceholder": "Your password",

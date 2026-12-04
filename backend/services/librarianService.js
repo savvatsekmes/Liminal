@@ -94,9 +94,12 @@ function sync(userId, { force = false } = {}) {
 /** Drop index items whose entry or memory has been deleted, and the folders
  *  of deleted accounts. */
 async function pruneDeleted() {
-  const entryIds = new Set(db.prepare('SELECT id FROM entries').all().map((r) => r.id));
-  const memoryIds = new Set(db.prepare('SELECT id FROM memories').all().map((r) => r.id));
-  const removed = await embedding.pruneIndex((id) => entryIds.has(id), (id) => memoryIds.has(id));
+  // Checked live, inside each index's write queue: a snapshot taken up front
+  // would treat anything saved and indexed meanwhile (by any account) as
+  // deleted and drop it from the index.
+  const entryExists = db.prepare('SELECT 1 FROM entries WHERE id = ?');
+  const memoryExists = db.prepare('SELECT 1 FROM memories WHERE id = ?');
+  const removed = await embedding.pruneIndex((id) => !!entryExists.get(id), (id) => !!memoryExists.get(id));
   if (removed) console.log(`[librarian] removed ${removed} index item(s) for deleted entries/memories`);
   return removed;
 }

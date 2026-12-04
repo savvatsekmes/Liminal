@@ -174,6 +174,11 @@ app.listen(PORT, () => {
   // Home server: nightly backups of the data folder (LIMINAL_BACKUP_*).
   require('./services/serverBackup').start();
 
+  // Safety copies taken before data migrations are removed after 30 days.
+  const pmb = require('./services/preMigrationBackup');
+  pmb.cleanup();
+  setInterval(pmb.cleanup, 24 * 3600 * 1000).unref();
+
   // If the user has pinned Ollama to a specific GPU via Settings, restart
   // Ollama with that pin in its process env. Scoped to Ollama only — no
   // user-wide CUDA_VISIBLE_DEVICES so Blender/other tools see all GPUs.

@@ -328,12 +328,16 @@ export default function SettingsPage({ username, onLogout, avatarUrl, onAvatarCh
       });
       if (!res.ok) throw new Error(`PUT /api/settings returned ${res.status}`);
       const updated = await res.json();
+      // Home server: keys only the admin (or .env) controls come back as
+      // ignored; show the real values for those, not what was typed.
+      const ignored = updated.ignored_settings || [];
+      const kept = Object.fromEntries(Object.entries(patch).filter(([k]) => !ignored.includes(k)));
       // Merge the patch on top of the response so the values the user just
       // saved always win, even if a racing save response arrives out of order.
-      const merged = { ...updated, ...patch };
+      const merged = { ...updated, ...kept };
       setCfg(merged);
       window.dispatchEvent(new CustomEvent('liminal:settings-changed', { detail: merged }));
-      showToast(t('common.saved'));
+      showToast(ignored.length ? t('settings.adminOnly') : t('common.saved'));
     } catch { showToast(t('settings.saveFailed')); }
     finally { setSaving(false); }
   }

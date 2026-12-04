@@ -118,12 +118,11 @@ router.post('/register', async (req, res) => {
   if (!password || password.length < 4) return res.status(400).json({ error: 'Password must be at least 4 characters' });
   if (!agreed_to_terms) return res.status(400).json({ error: 'You must agree to the Terms of Service' });
 
-  const existing = db.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE').get(username.trim());
-  if (existing) return res.status(409).json({ error: 'Username already taken' });
-
   // Home server: sign-up is closed once the first (admin) account exists;
   // after that a single-use invite link is needed. Everyone still picks their
   // own password, so nobody else — the admin included — can open their journal.
+  // Checked before the username, so nobody without an invite can probe which
+  // usernames exist.
   const inviteToken = req.body.invite;
   if (serverMode.SERVER_MODE) {
     const users = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
@@ -131,6 +130,9 @@ router.post('/register', async (req, res) => {
       return res.status(403).json({ error: 'Sign-up needs an invite link from the person who runs this server.', invite_required: true });
     }
   }
+
+  const existing = db.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE').get(username.trim());
+  if (existing) return res.status(409).json({ error: 'Username already taken' });
 
   const hash = await bcrypt.hash(password, SALT_ROUNDS);
   const { userKey, recoveryKey, fields } = userCrypto.createKeySlots(password);
@@ -190,12 +192,12 @@ router.post('/login', async (req, res) => {
   // Lockout gate. Refuse all unlock attempts while lockout_until is in the
   // future, regardless of credential correctness — even a correct password
   // doesn't bypass an active cooldown.
-  const preState = lockout.getStateByUserId(user.id);
+  const preState = lockout.getStateByUserId(user.id, req.ip);
   if (preState?.locked) return res.status(429).json(lockoutErrorPayload(preState));
 
   const valid = await bcrypt.compare(password, user.password_hash);
   if (!valid) {
-    const post = lockout.recordFailure(user.id);
+    const post = lockout.recordFailure(user.id, req.ip);
     if (post?.locked) return res.status(429).json(lockoutErrorPayload(post));
     return res.status(401).json({
       error: 'Invalid username or password',
@@ -265,7 +267,7 @@ router.post('/login', async (req, res) => {
   db.prepare('UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE id = ?').run(user.id);
   // Successful unlock — clear the failed-attempt streak and any consecutive-
   // lockouts counter so the schedule starts fresh on the next bad streak.
-  lockout.recordSuccess(user.id);
+  lockout.recordSuccess(user.id, req.ip);
   const token = signToken(user.id, user.username);
   res.json({
     token,
@@ -301,7 +303,7 @@ router.post('/login-yubikey', async (req, res) => {
     return res.status(400).json({ error: 'YubiKey is not enabled on this account' });
   }
 
-  const preState = lockout.getStateByUserId(user.id);
+  const preState = lockout.getStateByUserId(user.id, req.ip);
   if (preState?.locked) return res.status(429).json(lockoutErrorPayload(preState));
 
   let prfBuf;
@@ -312,7 +314,7 @@ router.post('/login-yubikey', async (req, res) => {
 
   const userKey = yubikeyCrypto.unwrapUserKeyWithPrf(user.user_key_by_yubikey, prfBuf);
   if (!userKey) {
-    const post = lockout.recordFailure(user.id);
+    const post = lockout.recordFailure(user.id, req.ip);
     if (post?.locked) return res.status(429).json(lockoutErrorPayload(post));
     return res.status(401).json({
       error: 'Hardware key did not match. Try tapping the correct key.',
@@ -322,7 +324,7 @@ router.post('/login-yubikey', async (req, res) => {
 
   rowCrypto.setUserKey(user.id, userKey);
   db.prepare('UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE id = ?').run(user.id);
-  lockout.recordSuccess(user.id);
+  lockout.recordSuccess(user.id, req.ip);
   const token = signToken(user.id, user.username);
   res.json({
     token,
@@ -357,7 +359,7 @@ router.post('/login-yubikey-native', async (req, res) => {
     return res.status(400).json({ error: 'YubiKey is not enabled on this account' });
   }
 
-  const preState = lockout.getStateByUserId(user.id);
+  const preState = lockout.getStateByUserId(user.id, req.ip);
   if (preState?.locked) return res.status(429).json(lockoutErrorPayload(preState));
 
   let helperResult;
@@ -389,7 +391,7 @@ router.post('/login-yubikey-native', async (req, res) => {
 
   const userKey = yubikeyCrypto.unwrapUserKeyWithPrf(user.user_key_by_yubikey, prfBuf);
   if (!userKey) {
-    const post = lockout.recordFailure(user.id);
+    const post = lockout.recordFailure(user.id, req.ip);
     if (post?.locked) return res.status(429).json(lockoutErrorPayload(post));
     return res.status(401).json({
       error: 'Hardware key did not match. Try tapping the correct key.',
@@ -399,7 +401,7 @@ router.post('/login-yubikey-native', async (req, res) => {
 
   rowCrypto.setUserKey(user.id, userKey);
   db.prepare('UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE id = ?').run(user.id);
-  lockout.recordSuccess(user.id);
+  lockout.recordSuccess(user.id, req.ip);
   const token = signToken(user.id, user.username);
   res.json({
     token,
@@ -461,12 +463,12 @@ router.post('/recover', async (req, res) => {
   }
 
   // Lockout gate — recovery shares the same counter as login.
-  const preState = lockout.getStateByUserId(user.id);
+  const preState = lockout.getStateByUserId(user.id, req.ip);
   if (preState?.locked) return res.status(429).json(lockoutErrorPayload(preState));
 
   const userKey = userCrypto.unlockWithRecovery(recovery_key, user);
   if (!userKey) {
-    const post = lockout.recordFailure(user.id);
+    const post = lockout.recordFailure(user.id, req.ip);
     if (post?.locked) return res.status(429).json(lockoutErrorPayload(post));
     return res.status(401).json({
       error: 'Recovery key did not match',
@@ -507,7 +509,7 @@ router.post('/recover', async (req, res) => {
 
   rowCrypto.setUserKey(user.id, userKey);
   // Successful unlock via recovery key — clear the lockout streak.
-  lockout.recordSuccess(user.id);
+  lockout.recordSuccess(user.id, req.ip);
   const token = signToken(user.id, user.username);
   res.json({ token, username: user.username });
 });
@@ -749,12 +751,12 @@ router.post('/wipe-with-recovery-key', (req, res) => {
   // Lockout gate — wipe-with-recovery-key shares the same counter. Stops a
   // brute-force attacker from skipping the login lockout by switching to
   // this endpoint to guess recovery keys.
-  const preState = lockout.getStateByUserId(user.id);
+  const preState = lockout.getStateByUserId(user.id, req.ip);
   if (preState?.locked) return res.status(429).json(lockoutErrorPayload(preState));
 
   const userKey = userCrypto.unlockWithRecovery(recovery_key, user);
   if (!userKey) {
-    const post = lockout.recordFailure(user.id);
+    const post = lockout.recordFailure(user.id, req.ip);
     if (post?.locked) return res.status(429).json(lockoutErrorPayload(post));
     return res.status(401).json({
       error: 'Recovery key did not match',
@@ -773,7 +775,7 @@ router.post('/wipe-with-recovery-key', (req, res) => {
 // failed_attempts:0 for non-existent usernames so we don't leak which
 // usernames exist.
 router.get('/lockout/:username', (req, res) => {
-  const state = lockout.getStateByUsername(req.params.username);
+  const state = lockout.getStateByUsername(req.params.username, req.ip);
   if (!state) {
     return res.json({
       locked: false,
