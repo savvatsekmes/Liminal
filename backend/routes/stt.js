@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const fetch = require('node-fetch');
 const FormData = require('form-data');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, keepUserContext } = require('../middleware/auth');
 const multer = require('multer');
 const s = require('../services/settingsService');
 
@@ -45,7 +45,7 @@ router.get('/status', async (_req, res) => {
 // Forwards to the local TTS server's /v1/transcribe (faster-whisper). The
 // server bundles both TTS and STT to share one Python process / one PyTorch
 // boot — see tts_server.py "STT (Whisper)" section.
-router.post('/transcribe', upload.single('audio'), async (req, res) => {
+router.post('/transcribe', keepUserContext(upload.single('audio')), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No audio file provided' });
 
   if (!(await isChatterboxOnline())) {

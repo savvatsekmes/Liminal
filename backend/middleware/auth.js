@@ -105,4 +105,16 @@ function mediaUserId(req) {
   } catch { return null; }
 }
 
-module.exports = { requireAuth, signToken, getSecret, setMediaCookie, clearMediaCookie, mediaUserId };
+// File uploads (multer) parse the body in stream callbacks, which lose the
+// per-request user context that requireAuth set up. Settings read or written
+// afterwards then hit the machine-wide values instead of this person's. Wrap
+// an upload middleware with this to restore the context once it finishes.
+function keepUserContext(upload) {
+  return (req, res, next) => upload(req, res, (err) => {
+    if (err) return next(err);
+    if (req.userId) return runWithUserContext(req.userId, () => next());
+    return next();
+  });
+}
+
+module.exports = { requireAuth, signToken, getSecret, setMediaCookie, clearMediaCookie, mediaUserId, keepUserContext };

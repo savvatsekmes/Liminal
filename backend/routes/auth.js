@@ -594,7 +594,7 @@ router.get('/me', requireAuth, (req, res) => {
 });
 
 // ── POST /api/auth/avatar ───────────────────────────────────────────────────
-router.post('/avatar', requireAuth, avatarUpload.single('avatar'), (req, res) => {
+router.post('/avatar', requireAuth, authMiddleware.keepUserContext(avatarUpload.single('avatar')), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
   const relativePath = `avatars/${req.file.filename}`;
   db.prepare('UPDATE users SET avatar_path = ? WHERE id = ?').run(relativePath, req.userId);

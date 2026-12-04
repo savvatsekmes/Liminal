@@ -13,7 +13,7 @@ const { encryptField, safeDecrypt } = require('../services/rowCrypto');
 // backend is reachable from other devices on the network — there used to be
 // a "first user" fallback here that let requests with no token act as
 // account 1. requireAuth also binds the per-user settings context.
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, keepUserContext } = require('../middleware/auth');
 router.use(requireAuth);
 
 // ── GET /api/settings ─────────────────────────────────────────────────────────
@@ -529,6 +529,8 @@ router.post('/import-json', express.json({ limit: '50mb' }), (req, res) => {
   });
 
   run();
+  // Index the imported journal now rather than at the next sign-in.
+  require('../services/librarianService').sync(resolveUserId(req));
   res.json({ success: true, ...counts });
 });
 
@@ -666,7 +668,7 @@ const multer = require('multer');
 // is ~33% bulkier than plaintext after base64 + GCM overhead).
 const backupUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 500 * 1024 * 1024 } });
 
-router.post('/restore-backup', backupUpload.single('backup'), async (req, res) => {
+router.post('/restore-backup', keepUserContext(backupUpload.single('backup')), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No backup file uploaded' });
 
   const { password, prf_output } = req.body || {};
@@ -871,6 +873,8 @@ router.post('/restore-backup', backupUpload.single('backup'), async (req, res) =
     });
 
     run();
+    // Index the restored journal now rather than at the next sign-in.
+    require('../services/librarianService').sync(userId);
     res.json({ success: true, ...counts });
   } catch (err) {
     console.error('[restore-backup] Error:', err);
@@ -1054,6 +1058,17 @@ function buildExportData(userId, opts = {}) {
     home_layouts: homeLayouts,
     threads,
   };
+}
+
+/** Settings a restore leaves alone: the old install's login secret, a key
+ *  older versions kept (github_token), and bookkeeping tied to the old
+ *  install's account ids. On a home server also the machine-wide settings
+ *  that .env or the admin control. */
+const STALE_RESTORE_KEYS = new Set(['jwt_secret', 'github_token', 'last_backup_time']);
+const PER_ID_RESTORE_KEY = /^(memory_dirty|memories_time_anchored_v\d+|themes_digest)_\d+$/;
+function skipRestoredSetting(key, sm) {
+  if (STALE_RESTORE_KEYS.has(key) || PER_ID_RESTORE_KEY.test(key)) return true;
+  return sm.SERVER_MODE && (!!sm.FIXED_SETTINGS[key] || sm.ADMIN_ONLY_SETTINGS.has(key));
 }
 
 /** Shared import logic used by both import-json and restore-backup.
@@ -1419,9 +1434,13 @@ function importDataIntoDb(data, entries, notes, oracleSessions, reflections, not
   if (data.settings && typeof data.settings === 'object') {
     // Wipe just this user's per-user rows so restore is a clean replace.
     db.prepare("DELETE FROM settings WHERE key LIKE ?").run(`%::${userId}`);
+    const sm = require('../serverMode');
     for (const [key, value] of Object.entries(data.settings)) {
+      if (skipRestoredSetting(key, sm)) continue;
       try {
-        s.set(key, value); // writes <key>::<userId> via the user context
+        // Explicit user, not the request context: a lost context would
+        // otherwise write this person's settings machine-wide.
+        s.setForUser(key, value, userId);
         counts.settings = (counts.settings || 0) + 1;
       } catch { counts.skipped++; }
     }
