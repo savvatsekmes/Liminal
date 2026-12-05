@@ -280,13 +280,28 @@ when it closes, the server backs up a person's journal when they **sign out**,
 and when they've changed something and then gone quiet for their auto-lock
 time (**Settings → Auto-lock after**; 30 minutes if that is "Never"), which
 covers a session timing out or a browser just being closed. No changes, no
-new file. They land in `LIMINAL_BACKUP_DIR/people/<account number>/` as
-ordinary `.liminal` files, the newest `LIMINAL_PERSON_BACKUP_KEEP` (10) per
-person, and open with that person's password, on this server or in the
-desktop app. The server doesn't store passwords: at sign-in it keeps only
-the key derived from it, in memory, so after a restart these backups resume
-once each person signs in again. Removing an account removes its backups.
-`LIMINAL_PERSON_BACKUPS=0` turns them off.
+new file. **Settings → Data → Automatic backups** shows the last one and has
+**Back up now**.
+
+Where they go works like the desktop app, where you pick a folder and
+Liminal writes into `<folder>/Liminal_Backup/<username>`. Here you (the
+admin) set the top folder people can choose from with
+`LIMINAL_PEOPLE_BACKUP_DIR` (default `<backup folder>/people`), and each person
+picks a folder inside it under **Settings → Data → Automatic backups → Change
+folder** (default: the top folder itself). The server then adds
+`Liminal_Backup/<username>`, naming it exactly as the desktop app does. So if
+the desktop app backs up to your NAS share, point `LIMINAL_PEOPLE_BACKUP_DIR`
+at that same share and both apps' backups land in the same
+`Liminal_Backup/<you>` folder. Server files are called
+`liminal-server-backup-…-u<number>.liminal` so the two apps never delete each
+other's when they tidy up; each keeps its own newest 10
+(`LIMINAL_PERSON_BACKUP_KEEP`). Every file opens with that person's password,
+on this server or in the desktop app.
+
+The server doesn't store passwords: at sign-in it keeps only the key derived
+from it, in memory, so after a restart these backups resume once each person
+signs in again. Removing an account removes its server backup files (and
+nothing else in its folder). `LIMINAL_PERSON_BACKUPS=0` turns them off.
 
 **Your own backup.** Anyone can download their own journal as an encrypted
 `.liminal` file in **Settings → Data → Download a backup**. It opens with

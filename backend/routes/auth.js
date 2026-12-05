@@ -683,6 +683,9 @@ router.post('/tutorial-reset', requireAuth, (req, res) => {
 function wipeUserData(uid) {
   const avatarRow = db.prepare('SELECT avatar_path FROM users WHERE id = ?').get(uid);
   const entryIds = db.prepare('SELECT id FROM entries WHERE user_id = ?').all(uid).map((r) => r.id);
+  // Their automatic backups go too. First, while the username and chosen
+  // folder still exist to find them by.
+  personBackups.forget(uid);
 
   db.prepare('DELETE FROM reflections WHERE entry_id IN (SELECT id FROM entries WHERE user_id = ?)').run(uid);
   db.prepare('DELETE FROM entry_embeddings WHERE entry_id IN (SELECT id FROM entries WHERE user_id = ?)').run(uid);
@@ -719,7 +722,6 @@ function wipeUserData(uid) {
   }
 
   rowCrypto.clearUserKey(uid);
-  personBackups.forget(uid);
 
   if (avatarRow?.avatar_path) {
     try {

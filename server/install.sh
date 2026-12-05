@@ -45,7 +45,8 @@ bold "2/5 Storage"
 DATA="$(get_env LIMINAL_DATA_DIR)"; BACKUPS="$(get_env LIMINAL_BACKUP_DIR)"
 DATA="$(ask 'Data folder (database, models, caches)' "${DATA:-/srv/liminal/data}")"
 BACKUPS="$(ask 'Backup folder (another disk or NAS is best)' "${BACKUPS:-/srv/liminal/backups}")"
-for d in "$DATA/app" "$DATA/app/voices" "$DATA/tts-cache" "$BACKUPS"; do
+PEOPLE="$(get_env LIMINAL_PEOPLE_BACKUP_DIR)"; PEOPLE="${PEOPLE:-$BACKUPS/people}"
+for d in "$DATA/app" "$DATA/app/voices" "$DATA/tts-cache" "$BACKUPS" "$PEOPLE"; do
   if ! mkdir -p "$d" 2>/dev/null; then
     die "Can't create $d. Make its parent yours first, e.g.: sudo mkdir -p '$(dirname "$DATA")' && sudo chown $(id -un): '$(dirname "$DATA")'"
   fi

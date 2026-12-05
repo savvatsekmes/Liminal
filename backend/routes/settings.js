@@ -647,6 +647,39 @@ function backupOuterFromPassword(password) {
   return { salt, key: crypto.scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1 }) };
 }
 
+// ── Automatic backups (home server) ─────────────────────────────────────────
+// Where this person's automatic backups go, when the last one was made, and
+// "Back up now". See services/personBackups.
+router.get('/auto-backup', (req, res) => {
+  res.json(require('../services/personBackups').status(req.userId));
+});
+
+router.put('/auto-backup', express.json(), (req, res) => {
+  try {
+    res.json(require('../services/personBackups').setFolder(req.userId, req.body?.folder));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+router.get('/auto-backup/folders', (req, res) => {
+  try {
+    res.json(require('../services/personBackups').listFolders(req.query.path));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+router.post('/auto-backup/run', async (req, res) => {
+  const pb = require('../services/personBackups');
+  try {
+    const name = await pb.backupNow(req.userId, 'backed up now', { force: true });
+    res.json({ ...pb.status(req.userId), made: name });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
 // ── POST /api/settings/backup ────────────────────────────────────────────────
 // Generate an encrypted .liminal backup. Accepts { password } to derive the key.
 router.post('/backup', express.json(), async (req, res) => {
