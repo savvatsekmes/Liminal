@@ -737,7 +737,7 @@ export default {
   "serverBackup.download": "Download backup",
   "serverBackup.done": "Backup downloaded.",
   "autoBackup.title": "Automatic backups",
-  "autoBackup.hint": "Your journal is backed up when you sign out, and after you've made changes and gone quiet for your auto-lock time. The newest {keep} are kept. Each opens with your password, here or in the Liminal desktop app.",
+  "autoBackup.hint": "Your journal is backed up when you sign out, and after you've made changes and gone quiet for your auto-lock time, even if you just close the tab. The newest {keep} are kept. Each opens with your password, here or in the Liminal desktop app.",
   "autoBackup.saved": "Backup folder saved.",
   "autoBackup.savingTo": "Saving to",
   "autoBackup.change": "Change folder",

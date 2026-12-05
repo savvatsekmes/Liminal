@@ -294,8 +294,9 @@ the desktop app backs up to your NAS share, point `LIMINAL_PEOPLE_BACKUP_DIR`
 at that same share and both apps' backups land in the same
 `Liminal_Backup/<you>` folder. Server files are called
 `liminal-server-backup-…-u<number>.liminal` so the two apps never delete each
-other's when they tidy up; each keeps its own newest 10
-(`LIMINAL_PERSON_BACKUP_KEEP`). Every file opens with that person's password,
+other's when they tidy up. Each person sets how many to keep under **Max
+backups** (5–20, the same setting as the desktop app, so a restored desktop
+choice carries over); until they do, `LIMINAL_PERSON_BACKUP_KEEP` (10). Every file opens with that person's password,
 on this server or in the desktop app.
 
 The server doesn't store passwords: at sign-in it keeps only the key derived

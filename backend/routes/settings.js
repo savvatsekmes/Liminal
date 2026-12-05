@@ -656,7 +656,11 @@ router.get('/auto-backup', (req, res) => {
 
 router.put('/auto-backup', express.json(), (req, res) => {
   try {
-    res.json(require('../services/personBackups').setFolder(req.userId, req.body?.folder));
+    const pb = require('../services/personBackups');
+    let out = null;
+    if (req.body?.keep !== undefined) out = pb.setKeep(req.userId, req.body.keep);
+    if (req.body?.folder !== undefined) out = pb.setFolder(req.userId, req.body.folder);
+    res.json(out || pb.status(req.userId));
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }

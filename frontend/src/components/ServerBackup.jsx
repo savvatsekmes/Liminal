@@ -11,7 +11,7 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '../utils/api';
 import { useLanguage } from '../i18n/LanguageContext';
 
-function AutoBackup({ Section, Field, Btn, showToast }) {
+function AutoBackup({ Section, Field, Btn, inputStyle, showToast }) {
   const { t } = useLanguage();
   const [info, setInfo] = useState(null);
   const [browse, setBrowse] = useState(null); // { path, folders } while picking
@@ -46,6 +46,10 @@ function AutoBackup({ Section, Field, Btn, showToast }) {
     setInfo(await call('/api/settings/auto-backup', 'PUT', { folder: browse.path }));
     setBrowse(null);
     showToast?.(t('autoBackup.saved'));
+  });
+  const setKeep = (keep) => run('keep', async () => {
+    setInfo(await call('/api/settings/auto-backup', 'PUT', { keep }));
+    showToast?.(t('settings.backupSettingsSaved'));
   });
   const backupNow = () => run('now', async () => {
     setInfo(await call('/api/settings/auto-backup/run', 'POST'));
@@ -112,6 +116,13 @@ function AutoBackup({ Section, Field, Btn, showToast }) {
         </div>
         {!info.ready && <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '6px' }}>{t('autoBackup.notReady')}</div>}
         {error && <div style={{ fontSize: '12px', color: '#c0392b', marginTop: '8px' }} role="alert">{error}</div>}
+      </Field>
+      <Field label={t('settings.maxBackups')} hint={t('settings.maxBackupsHint')}>
+        <select style={inputStyle} value={String(info.keep)} disabled={!!busy} onChange={(e) => setKeep(e.target.value)}>
+          {[...new Set([5, 10, 15, 20, info.keep])].sort((a, b) => a - b).map((n) => (
+            <option key={n} value={String(n)}>{n}</option>
+          ))}
+        </select>
       </Field>
     </Section>
   );

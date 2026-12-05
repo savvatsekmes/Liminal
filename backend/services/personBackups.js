@@ -147,6 +147,19 @@ function noteRequest(userId, req) {
   e.lastChange = Date.now();
 }
 
+/** How many backups this person keeps: their "Max backups" (the same
+ *  setting the desktop app uses), else LIMINAL_PERSON_BACKUP_KEEP. */
+function keepFor(userId) {
+  // Only this person's own choice; the built-in settings default (10) would
+  // otherwise hide the server's default.
+  let v = NaN;
+  try {
+    const row = require('../database').prepare('SELECT value FROM settings WHERE key = ?').get(`max_backups::${Number(userId)}`);
+    v = parseInt(row?.value, 10);
+  } catch {}
+  return v >= 1 ? Math.min(100, v) : KEEP;
+}
+
 function idleMs(userId) {
   let min = DEFAULT_IDLE_MIN;
   try {
@@ -184,7 +197,7 @@ async function backupNow(userId, reason, { force = false } = {}) {
     fs.renameSync(tmp, path.join(dir, name));
     // Anything changed while this was being written still needs a backup.
     if (e.lastChange === startedChange) e.dirty = false;
-    for (const old of ownFiles(userId).slice(0, -KEEP)) {
+    for (const old of ownFiles(userId).slice(0, -keepFor(userId))) {
       try { fs.rmSync(path.join(dir, old), { force: true }); } catch {}
     }
     console.log(`[person-backup] user ${userId}: ${name} (${Math.round(buf.length / 1024)} KB, ${reason})`);
@@ -229,11 +242,21 @@ function status(userId) {
     label: LABEL,
     folder: ENABLED ? folderOf(userId) : '',
     sub: subPath(userId).split(path.sep).join('/'),
-    keep: KEEP,
+    keep: keepFor(userId),
     count: files.length,
     lastAt,
     ready: !!entry(userId).outer,
   };
+}
+
+/** Settings → Data: how many backups to keep (5, 10, 15 or 20, as on the
+ *  desktop). Extra old files go at the next backup, as on the desktop. */
+function setKeep(userId, keep) {
+  if (!ENABLED) throw Object.assign(new Error('Automatic backups are turned off on this server.'), { status: 400 });
+  const n = parseInt(keep, 10);
+  if (![5, 10, 15, 20].includes(n)) throw Object.assign(new Error('Choose 5, 10, 15 or 20.'), { status: 400 });
+  require('./settingsService').setForUser('max_backups', String(n), Number(userId));
+  return status(userId);
 }
 
 /** Settings → Data: pick this person's base folder ('' = the top folder).
@@ -258,4 +281,4 @@ if (ENABLED) {
   timer.unref();
 }
 
-module.exports = { ENABLED, rememberPassword, noteRequest, backupNow, onSignOut, forget, status, setFolder, listFolders, cleanFolder, desktopFolderName };
+module.exports = { ENABLED, rememberPassword, noteRequest, backupNow, onSignOut, forget, status, setFolder, setKeep, listFolders, cleanFolder, desktopFolderName };
