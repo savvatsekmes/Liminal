@@ -275,6 +275,19 @@ docker compose up -d
 
 Everyone signs in again afterwards.
 
+**Each person's own automatic backups.** Like the desktop app backing up
+when it closes, the server backs up a person's journal when they **sign out**,
+and when they've changed something and then gone quiet for their auto-lock
+time (**Settings → Auto-lock after**; 30 minutes if that is "Never"), which
+covers a session timing out or a browser just being closed. No changes, no
+new file. They land in `LIMINAL_BACKUP_DIR/people/<account number>/` as
+ordinary `.liminal` files, the newest `LIMINAL_PERSON_BACKUP_KEEP` (10) per
+person, and open with that person's password, on this server or in the
+desktop app. The server doesn't store passwords: at sign-in it keeps only
+the key derived from it, in memory, so after a restart these backups resume
+once each person signs in again. Removing an account removes its backups.
+`LIMINAL_PERSON_BACKUPS=0` turns them off.
+
 **Your own backup.** Anyone can download their own journal as an encrypted
 `.liminal` file in **Settings → Data → Download a backup**. It opens with
 their password and restores on any Liminal: this server, another one, or the

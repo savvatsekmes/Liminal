@@ -63,6 +63,7 @@ function requireAuth(req, res, next) {
   }
   req.userId = decoded.userId;
   req.username = decoded.username;
+  if (serverMode.SERVER_MODE) require('../services/personBackups').noteRequest(decoded.userId, req);
   // Run the rest of the handler chain inside this user's settings context
   // so any s.get/s.set during the request automatically uses the per-user
   // namespace (e.g. chatterbox_voice::5 instead of the global key).

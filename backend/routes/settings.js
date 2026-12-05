@@ -534,6 +534,119 @@ router.post('/import-json', express.json({ limit: '50mb' }), (req, res) => {
   res.json({ success: true, ...counts });
 });
 
+/** Builds a v5 .liminal backup of one account, the same file the Download
+ *  backup button makes. `outer` is the password-derived outer key and its
+ *  salt (see backupOuterFromPassword), so a restore asks for that password.
+ *  Used by POST /backup and the server's automatic per-person backups. */
+function buildUserBackup(userId, outer) {
+  const user = db.prepare('SELECT id, yubikey_enabled, yubikey_credential_id, yubikey_prf_salt, user_key_by_password, password_salt FROM users WHERE id = ?').get(userId);
+  if (!user) throw Object.assign(new Error('No user account found'), { status: 401 });
+  // v5 backup creation never needs a YubiKey tap. The outer layer is
+  // password-only; the inner protection comes from sensitive content
+  // remaining encrypted with the backup-time user_key inside the envelope.
+  // The user_key gets wrapped by whichever of (yubikey-derived KEK |
+  // password-derived KEK) is in use on the live account at backup time.
+  //
+  // YubiKey-enabled account: wrap with the existing user_key_by_yubikey path.
+  //   We don't have prf_output here (no tap), so we wrap the FRESH live
+  //   user_key with a salt-stable, prf-derived key by *reusing the existing
+  //   user_key_by_yubikey blob from the DB directly*. The renderer at
+  //   restore time taps the same physical key + same prf_salt → produces
+  //   the same prf_output → unwraps user_key. No tap at backup time.
+  //
+  // Non-YubiKey account: wrap with a password-derived KEK. The renderer at
+  //   restore time uses the same password to unwrap user_key.
+
+  const yubikeyEnabled = !!user.yubikey_enabled && !!user.yubikey_credential_id && !!user.yubikey_prf_salt;
+
+  const exportData = buildExportData(userId, { keepFieldCipher: true });
+
+  // We need the live account's user_key (32 bytes). The backend caches it
+  // in rowCrypto after login.
+  const rowCryptoSvc = require('../services/rowCrypto');
+  let userKey;
+  try { userKey = rowCryptoSvc.getUserKey(userId); }
+  catch { throw Object.assign(new Error('Session key unavailable — log out and back in.'), { status: 401 }); }
+
+  const backupCrypto = require('../services/backupCrypto');
+  let yubikeyInfo = null;
+  let passwordWrap = null;
+
+  if (yubikeyEnabled) {
+    // Reuse the live user_key_by_yubikey blob verbatim. It's already
+    // AES-GCM(prf-derived-key, user_key); we just need to include it in
+    // the envelope along with the credential_id + prf_salt the user's
+    // YubiKey will need to reproduce the prf-derived key on restore.
+    //
+    // Note: backupCrypto.buildV5 expects { credentialId, prfSalt,
+    // prfOutput } and wraps the user_key itself. Instead of duplicating
+    // that path, we pass the already-wrapped blob through by faking the
+    // envelope assembly here. Cleaner approach: extend buildV5 with a
+    // "passthrough wrapped blob" option. For now, derive the wrap
+    // ourselves via a deterministic-on-yubikey path is not possible
+    // without the tap — so we ALWAYS reuse the existing wrapped blob.
+    yubikeyInfo = {
+      // signal to a custom builder path below
+      credentialId: Buffer.from(user.yubikey_credential_id),
+      prfSalt: Buffer.from(user.yubikey_prf_salt),
+      existingWrappedUserKey: db.prepare('SELECT user_key_by_yubikey FROM users WHERE id = ?').get(userId).user_key_by_yubikey,
+    };
+  } else {
+    if (!user.user_key_by_password || !user.password_salt) {
+      throw Object.assign(new Error('Account is missing its password key slot — cannot back up.'), { status: 500 });
+    }
+    passwordWrap = {
+      existingSalt: Buffer.from(user.password_salt),
+      existingWrappedUserKey: Buffer.from(user.user_key_by_password),
+    };
+  }
+
+  // Build the v5 envelope ourselves (skip buildV5's wrap step since we
+  // already have the wrapped user_key blob stored on the live row — no
+  // need to re-derive the wrapping key and re-encrypt).
+  const envelope = {
+    inner_version: 1,
+    yubikey: yubikeyInfo ? {
+      credential_id: yubikeyInfo.credentialId.toString('base64'),
+      prf_salt: yubikeyInfo.prfSalt.toString('base64'),
+      user_key_wrapped: Buffer.from(yubikeyInfo.existingWrappedUserKey).toString('base64'),
+    } : null,
+    password_wrap: passwordWrap ? {
+      salt: passwordWrap.existingSalt.toString('base64'),
+      user_key_wrapped: passwordWrap.existingWrappedUserKey.toString('base64'),
+    } : null,
+    data: exportData,
+  };
+
+  // Outer encryption — password-only scrypt + AES-GCM. Manually mirror
+  // the format buildV5 emits so parseHeader recognises this as v5.
+  const crypto = require('crypto');
+  const outerSalt = outer.salt;
+  const outerIv = crypto.randomBytes(12);
+  const outerKey = outer.key;
+  const cipher = crypto.createCipheriv('aes-256-gcm', outerKey, outerIv);
+  const envBuf = Buffer.from(JSON.stringify(envelope), 'utf8');
+  const outerCt = Buffer.concat([cipher.update(envBuf), cipher.final()]);
+  const outerTag = cipher.getAuthTag();
+  const encrypted = Buffer.concat([
+    Buffer.from('LMNL', 'ascii'),
+    Buffer.from([0x05]),
+    outerSalt,
+    outerIv,
+    outerTag,
+    outerCt,
+  ]);
+  return encrypted;
+}
+
+/** The outer key a backup is locked with: scrypt of the password with a
+ *  fresh salt, exactly what restore derives again from the password. */
+function backupOuterFromPassword(password) {
+  const crypto = require('crypto');
+  const salt = crypto.randomBytes(16);
+  return { salt, key: crypto.scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1 }) };
+}
+
 // ── POST /api/settings/backup ────────────────────────────────────────────────
 // Generate an encrypted .liminal backup. Accepts { password } to derive the key.
 router.post('/backup', express.json(), async (req, res) => {
@@ -553,109 +666,14 @@ router.post('/backup', express.json(), async (req, res) => {
   const valid = await bcrypt.compare(password, user.password_hash);
   if (!valid) return res.status(401).json({ error: 'Incorrect password' });
 
-  // v5 backup creation never needs a YubiKey tap. The outer layer is
-  // password-only; the inner protection comes from sensitive content
-  // remaining encrypted with the backup-time user_key inside the envelope.
-  // The user_key gets wrapped by whichever of (yubikey-derived KEK |
-  // password-derived KEK) is in use on the live account at backup time.
-  //
-  // YubiKey-enabled account: wrap with the existing user_key_by_yubikey path.
-  //   We don't have prf_output here (no tap), so we wrap the FRESH live
-  //   user_key with a salt-stable, prf-derived key by *reusing the existing
-  //   user_key_by_yubikey blob from the DB directly*. The renderer at
-  //   restore time taps the same physical key + same prf_salt → produces
-  //   the same prf_output → unwraps user_key. No tap at backup time.
-  //
-  // Non-YubiKey account: wrap with a password-derived KEK. The renderer at
-  //   restore time uses the same password to unwrap user_key.
-
-  const yubikeyEnabled = !!user.yubikey_enabled && !!user.yubikey_credential_id && !!user.yubikey_prf_salt;
-
   try {
-    const exportData = buildExportData(userId, { keepFieldCipher: true });
-
-    // We need the live account's user_key (32 bytes). The backend caches it
-    // in rowCrypto after login.
-    const rowCryptoSvc = require('../services/rowCrypto');
-    let userKey;
-    try { userKey = rowCryptoSvc.getUserKey(userId); }
-    catch { return res.status(401).json({ error: 'Session key unavailable — log out and back in.' }); }
-
-    const backupCrypto = require('../services/backupCrypto');
-    let yubikeyInfo = null;
-    let passwordWrap = null;
-
-    if (yubikeyEnabled) {
-      // Reuse the live user_key_by_yubikey blob verbatim. It's already
-      // AES-GCM(prf-derived-key, user_key); we just need to include it in
-      // the envelope along with the credential_id + prf_salt the user's
-      // YubiKey will need to reproduce the prf-derived key on restore.
-      //
-      // Note: backupCrypto.buildV5 expects { credentialId, prfSalt,
-      // prfOutput } and wraps the user_key itself. Instead of duplicating
-      // that path, we pass the already-wrapped blob through by faking the
-      // envelope assembly here. Cleaner approach: extend buildV5 with a
-      // "passthrough wrapped blob" option. For now, derive the wrap
-      // ourselves via a deterministic-on-yubikey path is not possible
-      // without the tap — so we ALWAYS reuse the existing wrapped blob.
-      yubikeyInfo = {
-        // signal to a custom builder path below
-        credentialId: Buffer.from(user.yubikey_credential_id),
-        prfSalt: Buffer.from(user.yubikey_prf_salt),
-        existingWrappedUserKey: db.prepare('SELECT user_key_by_yubikey FROM users WHERE id = ?').get(userId).user_key_by_yubikey,
-      };
-    } else {
-      if (!user.user_key_by_password || !user.password_salt) {
-        return res.status(500).json({ error: 'Account is missing its password key slot — cannot back up.' });
-      }
-      passwordWrap = {
-        existingSalt: Buffer.from(user.password_salt),
-        existingWrappedUserKey: Buffer.from(user.user_key_by_password),
-      };
-    }
-
-    // Build the v5 envelope ourselves (skip buildV5's wrap step since we
-    // already have the wrapped user_key blob stored on the live row — no
-    // need to re-derive the wrapping key and re-encrypt).
-    const envelope = {
-      inner_version: 1,
-      yubikey: yubikeyInfo ? {
-        credential_id: yubikeyInfo.credentialId.toString('base64'),
-        prf_salt: yubikeyInfo.prfSalt.toString('base64'),
-        user_key_wrapped: Buffer.from(yubikeyInfo.existingWrappedUserKey).toString('base64'),
-      } : null,
-      password_wrap: passwordWrap ? {
-        salt: passwordWrap.existingSalt.toString('base64'),
-        user_key_wrapped: passwordWrap.existingWrappedUserKey.toString('base64'),
-      } : null,
-      data: exportData,
-    };
-
-    // Outer encryption — password-only scrypt + AES-GCM. Manually mirror
-    // the format buildV5 emits so parseHeader recognises this as v5.
-    const crypto = require('crypto');
-    const outerSalt = crypto.randomBytes(16);
-    const outerIv = crypto.randomBytes(12);
-    const outerKey = crypto.scryptSync(password, outerSalt, 32, { N: 16384, r: 8, p: 1 });
-    const cipher = crypto.createCipheriv('aes-256-gcm', outerKey, outerIv);
-    const envBuf = Buffer.from(JSON.stringify(envelope), 'utf8');
-    const outerCt = Buffer.concat([cipher.update(envBuf), cipher.final()]);
-    const outerTag = cipher.getAuthTag();
-    const encrypted = Buffer.concat([
-      Buffer.from('LMNL', 'ascii'),
-      Buffer.from([0x05]),
-      outerSalt,
-      outerIv,
-      outerTag,
-      outerCt,
-    ]);
-
+    const encrypted = buildUserBackup(user.id, backupOuterFromPassword(password));
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="liminal-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.liminal"`);
     res.send(encrypted);
   } catch (err) {
-    console.error('[backup] Error:', err);
-    res.status(500).json({ error: err.message });
+    if (!err.status) console.error('[backup] Error:', err);
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -1503,3 +1521,5 @@ function resolveUserId(req) {
 }
 
 module.exports = router;
+module.exports.buildUserBackup = buildUserBackup;
+module.exports.backupOuterFromPassword = backupOuterFromPassword;

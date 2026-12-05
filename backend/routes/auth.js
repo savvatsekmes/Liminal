@@ -11,6 +11,7 @@ const authMiddleware = require('../middleware/auth');
 const { signToken, requireAuth } = authMiddleware;
 const userCrypto = require('../services/userCrypto');
 const rowCrypto = require('../services/rowCrypto');
+const personBackups = require('../services/personBackups');
 const yubikeyCrypto = require('../services/yubikeyCrypto');
 const yubikeyNative = require('../services/yubikeyNative');
 const { migrateLegacyUserRows } = require('../services/legacyRowMigration');
@@ -107,6 +108,9 @@ router.get('/invite/:token', (req, res) => {
 // Clears the media cookie. The journal key stays loaded for the person's
 // other devices; it goes when the server restarts.
 router.post('/logout', (req, res) => {
+  // Home server: back up this person's journal on the way out, like the
+  // desktop app does when it closes (see personBackups).
+  personBackups.onSignOut(authMiddleware.mediaUserId(req));
   authMiddleware.clearMediaCookie(res);
   res.json({ success: true });
 });
@@ -173,6 +177,7 @@ router.post('/register', async (req, res) => {
   }
 
   rowCrypto.setUserKey(userId, userKey);
+  personBackups.rememberPassword(userId, password);
   db.prepare('INSERT INTO portrait (user_id) VALUES (?)').run(userId);
 
   const token = signToken(userId, username.trim());
@@ -247,11 +252,13 @@ router.post('/login', async (req, res) => {
       return res.status(500).json({ error: 'Account key could not be unlocked. Please contact support.' });
     }
     rowCrypto.setUserKey(user.id, userKey);
+    personBackups.rememberPassword(user.id, password);
   } else {
     // Legacy user with no wrapped keys yet. Generate slots, encrypt existing
     // rows, and return the recovery key so the UI can show it.
     const { userKey, recoveryKey, fields } = userCrypto.createKeySlots(password);
     rowCrypto.setUserKey(user.id, userKey);
+    personBackups.rememberPassword(user.id, password);
     try {
       migrateLegacyUserRows(user.id);
     } catch (err) {
@@ -456,6 +463,7 @@ router.post('/change', requireAuth, async (req, res) => {
     req.userId,
   );
   rowCrypto.setUserKey(req.userId, userKey);
+  personBackups.rememberPassword(req.userId, newPassword);
   res.json({ success: true });
 });
 
@@ -519,6 +527,7 @@ router.post('/recover', async (req, res) => {
   );
 
   rowCrypto.setUserKey(user.id, userKey);
+  personBackups.rememberPassword(user.id, newPassword);
   // Successful unlock via recovery key — clear the lockout streak.
   lockout.recordSuccess(user.id, req.ip);
   const token = signToken(user.id, user.username);
@@ -710,6 +719,7 @@ function wipeUserData(uid) {
   }
 
   rowCrypto.clearUserKey(uid);
+  personBackups.forget(uid);
 
   if (avatarRow?.avatar_path) {
     try {
