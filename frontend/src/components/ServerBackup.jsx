@@ -114,6 +114,7 @@ function AutoBackup({ Section, Field, Btn, inputStyle, showToast }) {
             {busy === 'now' ? t('settings.working') : t('autoBackup.now')}
           </Btn>
         </div>
+        {info.available === false && <div style={{ fontSize: '12px', color: 'var(--danger, #c0392b)', marginTop: '6px' }}>{t('autoBackup.unavailable').replace('{label}', info.label)}</div>}
         {!info.ready && <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '6px' }}>{t('autoBackup.notReady')}</div>}
         {error && <div style={{ fontSize: '12px', color: '#c0392b', marginTop: '8px' }} role="alert">{error}</div>}
       </Field>

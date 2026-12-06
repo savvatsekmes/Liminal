@@ -299,6 +299,15 @@ backups** (5–20, the same setting as the desktop app, so a restored desktop
 choice carries over); until they do, `LIMINAL_PERSON_BACKUP_KEEP` (10). Every file opens with that person's password,
 on this server or in the desktop app.
 
+If the folder is a NAS share, set `LIMINAL_PEOPLE_BACKUP_REQUIRE_EXISTING=1`.
+A share that isn't mounted looks like an empty local folder, and backups
+would quietly land on this machine's own disk. With it set, the server only
+writes into a `Liminal_Backup` folder that is already there (the desktop app
+makes one; or make it yourself) and never creates it, so while the share is
+missing, backups wait and **Settings → Data** shows a warning. The compose
+file mounts the folder with `rslave`, so a remounted share shows up inside
+the container without restarting it.
+
 The server doesn't store passwords: at sign-in it keeps only the key derived
 from it, in memory, so after a restart these backups resume once each person
 signs in again. Removing an account removes its server backup files (and

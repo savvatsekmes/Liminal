@@ -49,6 +49,7 @@ services:
       LIMINAL_PERSON_BACKUP_KEEP: ${LIMINAL_PERSON_BACKUP_KEEP:-10}
       LIMINAL_PEOPLE_BACKUP_DIR: /people-backups
       LIMINAL_PEOPLE_BACKUP_LABEL: ${LIMINAL_PEOPLE_BACKUP_LABEL:-}
+      LIMINAL_PEOPLE_BACKUP_REQUIRE_EXISTING: ${LIMINAL_PEOPLE_BACKUP_REQUIRE_EXISTING:-0}
       LIMINAL_BACKUP_PASSPHRASE: ${LIMINAL_BACKUP_PASSPHRASE:-}
       PERSONAL_PROVIDERS_ENABLED: "false"
       TZ: ${TZ:-UTC}
@@ -61,7 +62,9 @@ services:
       - ${LIMINAL_DATA_DIR:?set LIMINAL_DATA_DIR in .env}/app:/data
       - ${LIMINAL_BACKUP_DIR:?set LIMINAL_BACKUP_DIR in .env}:/backups
       # Each person's automatic backups (a folder per person inside it).
-      - ${LIMINAL_PEOPLE_BACKUP_DIR:-${LIMINAL_BACKUP_DIR}/people}:/people-backups
+      # rslave: if it's a NAS share that gets remounted, the container sees
+      # the new mount without a restart.
+      - ${LIMINAL_PEOPLE_BACKUP_DIR:-${LIMINAL_BACKUP_DIR}/people}:/people-backups:rslave
     extra_hosts:
       # Reach an Ollama running on this machine (outside Docker or published).
       - "host.docker.internal:host-gateway"

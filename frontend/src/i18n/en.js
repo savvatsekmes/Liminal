@@ -748,6 +748,7 @@ export default {
   "autoBackup.last": "Last backup: {when} ({count} kept).",
   "autoBackup.none": "No automatic backup yet.",
   "autoBackup.notReady": "Sign out and back in once to start automatic backups (the server was restarted).",
+  "autoBackup.unavailable": "Can't reach {label} right now, so backups are on hold. They'll carry on by themselves once it's back.",
   "autoBackup.now": "Back up now",
   "autoBackup.done": "Backed up.",
   "people.title": "People on this server",

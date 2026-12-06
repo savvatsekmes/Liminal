@@ -27,6 +27,13 @@
  * outer key from it (the same scrypt a restore repeats) and holds only that
  * key, in memory, next to the journal key it already holds. After a restart
  * nobody has one until they sign in again, so backups resume from then.
+ *
+ * A NAS share that isn't mounted looks like an empty local folder, and
+ * backups would quietly land on the server's own disk. With
+ * LIMINAL_PEOPLE_BACKUP_REQUIRE_EXISTING=1 the server never creates a
+ * Liminal_Backup folder: it backs up only when <base>/Liminal_Backup is
+ * already there (on the real share), and otherwise skips, keeps the change
+ * pending, and shows a warning in Settings → Data.
  */
 
 const fs = require('fs');
@@ -43,6 +50,7 @@ const KEEP = Math.min(100, Math.max(1, parseInt(process.env.LIMINAL_PERSON_BACKU
 const DEFAULT_IDLE_MIN = 30;
 const CHECK_EVERY_MS = 60 * 1000;
 const FOLDER_SETTING = 'server_backup_folder';
+const REQUIRE_EXISTING = process.env.LIMINAL_PEOPLE_BACKUP_REQUIRE_EXISTING === '1';
 
 // userId → { outer: {salt, key} | null, dirty, lastChange, running }
 const people = new Map();
@@ -98,6 +106,14 @@ function subPath(userId) {
 
 function personDir(userId) {
   return path.join(ROOT, folderOf(userId), subPath(userId));
+}
+
+/** False when the backup folder can't be reached (a share that isn't
+ *  mounted): with REQUIRE_EXISTING, <base>/Liminal_Backup must already exist. */
+function folderAvailable(userId) {
+  if (!REQUIRE_EXISTING) return true;
+  try { return fs.statSync(path.join(ROOT, folderOf(userId), 'Liminal_Backup')).isDirectory(); }
+  catch { return false; }
 }
 
 /** Folder browser for Settings → Data: the sub-folders of one folder. */
@@ -185,6 +201,16 @@ async function backupNow(userId, reason, { force = false } = {}) {
     if (force) throw Object.assign(new Error('Sign out and back in once, then try again.'), { status: 409 });
     return null;
   }
+  if (!folderAvailable(userId)) {
+    // Stay dirty, so the idle check tries again once the share is back.
+    if (!e.warnedOffline) {
+      console.warn(`[person-backup] user ${userId}: skipped (${reason}), ${path.join(ROOT, folderOf(userId), 'Liminal_Backup')} isn't there (share not mounted?)`);
+      e.warnedOffline = true;
+    }
+    if (force) throw Object.assign(new Error(`Can't reach ${LABEL} right now, so nothing was saved. Check that it's switched on and connected, then try again.`), { status: 503 });
+    return null;
+  }
+  e.warnedOffline = false;
   e.running = true;
   const startedChange = e.lastChange;
   try {
@@ -246,6 +272,7 @@ function status(userId) {
     count: files.length,
     lastAt,
     ready: !!entry(userId).outer,
+    available: ENABLED ? folderAvailable(userId) : true,
   };
 }
 
